@@ -415,6 +415,17 @@ impl Store {
                 [account],
             )?;
             tx.execute("DELETE FROM cached_images WHERE account_id=? AND (repository_id,stable_url) NOT IN (SELECT repository_id,stable_url FROM pr_pinned_images WHERE account_id=cached_images.account_id)", [account])?;
+            tx.execute(
+                "DELETE FROM pull_inbox_state WHERE item_id IN (SELECT id FROM items WHERE account_id=?1)
+                 AND item_id NOT IN (SELECT item_id FROM pr_pinned_items WHERE account_id=?1)",
+                [account],
+            )?;
+            tx.execute(
+                "UPDATE scheduled_reads SET etag=NULL,last_modified=NULL,validator_revision=NULL,
+                    walk_etag=NULL,walk_modified=NULL,walk_revision=NULL
+                 WHERE account_id=? AND family='references' AND revision='activity-open-pulls'",
+                [account],
+            )?;
             tx.execute("DELETE FROM reader_facets WHERE item_id IN (SELECT id FROM items WHERE account_id=?1)
                 AND item_id NOT IN (SELECT item_id FROM pr_pinned_items WHERE account_id=?1)
                 AND item_id NOT IN (SELECT item_id FROM issue_downloads WHERE account_id=?1 AND state IN ('pending','active','complete'))

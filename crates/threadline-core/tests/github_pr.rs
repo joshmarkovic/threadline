@@ -75,7 +75,8 @@ async fn it_018_unopened_pull_index_and_recent_timeline_preserve_identity_partia
         .unwrap();
     let reader = bound.reader();
     let path = "/repositories/71/pulls?state=open&sort=created&direction=asc&per_page=20&page=1";
-    sim.enqueue(Method::GET,path,reply(StatusCode::OK,json!([{"id":420,"node_id":"PR_420","number":42,"updated_at":TIME,"base":{"repo":{"id":71}}}])));
+    sim.enqueue(Method::GET,path,reply(StatusCode::OK,json!([{"id":420,"node_id":"PR_420","number":42,"updated_at":TIME,"base":{"repo":{"id":71}},
+        "title":"Fixture change", "draft":true,"requested_reviewers":[],"requested_teams":[{"slug":"core"}]}])));
     let open = reader
         .open_pull_index(1, &ReadValidators::default(), &cancel)
         .await
@@ -83,9 +84,13 @@ async fn it_018_unopened_pull_index_and_recent_timeline_preserve_identity_partia
         .value
         .unwrap();
     assert_eq!(open.records[0].id.get(), 420);
+    assert_eq!(open.records[0].title.as_deref(), Some("Fixture change"));
+    assert_eq!(open.records[0].triage.draft, Some(true));
+    assert_eq!(open.records[0].triage.review_requested, Some(true));
     let cursor = Some("next-recent-events");
     let response = json!({"data":{"repository":{"databaseId":71,"owner":{"login":"fixture-org"},"name":"private",
     "pullRequest":{"id":"PR_420","fullDatabaseId":"420","number":42,"title":"Fixture change","closed":false,"merged":false,
+        "isDraft":false,"reviewDecision":"CHANGES_REQUESTED","reviewRequests":{"totalCount":0},
         "updatedAt":TIME,"baseRefOid":BASE,"headRefOid":HEAD,"timelineItems":{"pageInfo":{"hasNextPage":true,"endCursor":cursor},"nodes":[
             {"__typename":"PullRequestReview","fullDatabaseId":501,"submittedAt":TIME,"state":"APPROVED","body":"@fixture-user",
                 "author":{"__typename":"Bot","databaseId":92}},
@@ -104,6 +109,11 @@ async fn it_018_unopened_pull_index_and_recent_timeline_preserve_identity_partia
         .await
         .unwrap();
     assert_eq!(page.identity.id.get(), 420);
+    assert_eq!(page.identity.triage.draft, Some(false));
+    assert_eq!(page.identity.triage.review_requested, Some(false));
+    assert!(
+        matches!(&page.identity.triage.review_decision, threadline_core::github::reader::Reported::Value(value) if value == "CHANGES_REQUESTED")
+    );
     assert_eq!(page.next.as_deref(), cursor);
     assert!(
         matches!(&page.events[0],PullEvent::Review{id,actor,..} if id.get()==501 && actor.known_automation)

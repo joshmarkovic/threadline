@@ -890,7 +890,7 @@ fn ui_008_cached_markdown_and_native_editor_survive_immediate_orderly_exit(
 }
 
 #[track_caller]
-fn until(cx: &mut TestAppContext, mut check: impl FnMut(&TestAppContext) -> bool) {
+fn until(cx: &mut TestAppContext, mut check: impl FnMut(&mut TestAppContext) -> bool) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
     while std::time::Instant::now() < deadline {
         cx.run_until_parked();
@@ -989,9 +989,10 @@ impl ReaderHarness {
             cx.read(|cx| {
                 let reader = reader.read(cx);
                 !reader.layout_busy
-                    && reader
-                        .active_tab()
-                        .is_some_and(|tab| reader.tab_views.contains_key(&tab.id))
+                    && (reader.surface == Surface::PullRequests
+                        || reader
+                            .active_tab()
+                            .is_some_and(|tab| reader.tab_views.contains_key(&tab.id)))
             })
         });
         (window, reader)
@@ -1004,6 +1005,121 @@ fn click(cx: &mut TestAppContext, window: gpui_kit::AnyWindowHandle, id: &'stati
         window.click(id, cx);
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn pull_request_inbox_opens_a_cached_pr_and_returns_to_its_group(cx: &mut TestAppContext) {
+    let setup = ReaderHarness::seeded();
+    let account = setup.fixture.account;
+    setup
+        .store
+        .save_workspace(account, &empty_workspace())
+        .unwrap();
+    setup
+        .store
+        .save_reader_view(account, "My saved view", &BrowseFilter::default())
+        .unwrap();
+    let rows = setup.store.pull_inbox(account).unwrap();
+    let expected = rows.first().unwrap();
+    let last = rows.last().unwrap().row.item;
+    let last_id = format!("pull-inbox-item-{}", last.0);
+    let (window, reader) = setup.open_at(cx, size(px(1280.), px(350.)));
+    let row_id = format!("pull-inbox-item-{}", expected.row.item.0);
+    until(cx, |cx| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find(row_id.clone()).is_some()
+                && reader
+                    .read(cx)
+                    .saved
+                    .iter()
+                    .any(|(name, _)| name == "My saved view")
+        })
+        .unwrap()
+    });
+    cx.update_window(window, |_, window, cx| {
+        assert!(window.try_find("reader-split").is_none());
+        assert!(window.try_find("reader-search").is_none());
+        assert!(window.try_find(last_id.clone()).is_none());
+        assert!(
+            window
+                .find(row_id.clone())
+                .label()
+                .unwrap()
+                .contains(&expected.row.name)
+        );
+        window.click(row_id, cx);
+    })
+    .unwrap();
+    until(cx, |cx| {
+        cx.read(|cx| {
+            let reader = reader.read(cx);
+            !reader.layout_busy
+                && reader
+                    .active_tab()
+                    .is_some_and(|tab| tab.item == expected.row.item)
+        })
+    });
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("reader-split").is_none());
+        assert!(window.try_find("reader-search").is_none());
+        window.click("reader-layout-options", cx);
+        window.render_frame(cx);
+        assert!(window.find("reader-split").visible());
+        assert!(window.try_find("reader-move-tab").is_none());
+        window.click("reader-back-to-pulls", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("reader-back-to-pulls").is_none());
+        assert!(window.find("reader-pull-requests").visible());
+        assert!(reader.read(cx).surface == Surface::PullRequests);
+        assert!(
+            reader.read(cx).inbox_focus.is_focused(window),
+            "Back returns keyboard focus to the list"
+        );
+    })
+    .unwrap();
+    cx.simulate_keystrokes(window, "secondary-alt-w");
+    cx.simulate_keystrokes(window, "secondary-alt-t");
+    cx.run_until_parked();
+    cx.read(|cx| {
+        let reader = reader.read(cx);
+        assert!(!reader.layout_busy);
+        assert_eq!(reader.layout.panes.len(), 1);
+        assert_eq!(reader.active_tab().unwrap().item, expected.row.item);
+    });
+    cx.simulate_keystrokes(window, "end");
+    until(cx, |cx| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find(last_id.clone()).is_some()
+        })
+        .unwrap()
+    });
+    cx.simulate_keystrokes(window, "home");
+    cx.simulate_keystrokes(window, "down");
+    cx.simulate_keystrokes(window, "enter");
+    until(cx, |cx| {
+        cx.read(|cx| {
+            let reader = reader.read(cx);
+            !reader.layout_busy
+                && reader
+                    .active_tab()
+                    .is_some_and(|tab| tab.item == rows[1].row.item)
+        })
+    });
+    click(cx, window, "reader-back-to-pulls");
+    cx.run_until_parked();
+    cx.simulate_keystrokes(window, "end");
+    cx.simulate_keystrokes(window, "up");
+    cx.simulate_keystrokes(window, "down");
+    cx.simulate_keystrokes(window, "enter");
+    until(cx, |cx| {
+        cx.read(|cx| {
+            let reader = reader.read(cx);
+            !reader.layout_busy && reader.active_tab().is_some_and(|tab| tab.item == last)
+        })
+    });
 }
 
 fn submit_then_focus_other_pane(
@@ -1156,6 +1272,7 @@ fn ui_002_reused_duplicates_follow_activation_after_reorder_history_and_account_
     };
     click(cx, window, "reader-tab-0-1");
     wait_active(cx, "recent");
+    click(cx, window, "reader-layout-options");
     click(cx, window, "reader-reorder-tab");
     until(cx, |cx| {
         cx.read(|cx| reader.read(cx).layout.panes[0].active == Some(0))
@@ -1269,6 +1386,7 @@ fn ui_002_independent_panes_share_one_editor_and_reopen_same_draft(cx: &mut Test
     setup.one_pane(&tab);
     let queue_before = setup.store.queue_page(account, 0, 100).unwrap();
     let (window, reader) = setup.open(cx);
+    click(cx, window, "reader-layout-options");
     click(cx, window, "reader-duplicate-tab");
     until(cx, |cx| {
         cx.read(|cx| {
@@ -2475,6 +2593,7 @@ fn verify_narrow_pr_layout_restart(
             after
         })
         .unwrap();
+    pick(cx, "reader-layout-options");
     pick(cx, "reader-duplicate-tab");
     until(cx, |cx| cx.read(|cx| reader.read(cx).tab_views.len() == 2));
     pick(cx, "pr-1-conversation");
@@ -3379,6 +3498,7 @@ fn exercise_pr_context(cx: &mut TestAppContext, journey: PrContextJourney) {
         assert!(diff.read(cx).selected_text(cx).contains("new line"));
     })
     .unwrap();
+    click(cx, window, "reader-layout-options");
     click(cx, window, "reader-duplicate-tab");
     until(cx, |cx| {
         cx.read(|cx| {

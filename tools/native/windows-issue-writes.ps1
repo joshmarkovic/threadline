@@ -249,6 +249,7 @@ function Invoke-IssuePropagationProof([IntPtr]$Window) {
     $item = Open-WriteFixtureIssue $Window -UserConnected
     $base = 'Existing issue for offline edits'
     $title = 'Confirmed edit across both panes'
+    Click-AccountControl $Window 'reader-layout-options'
     Wait-For 'duplicate the exact issue beside its original view' {
         Invoke-OwnedFixtureControl $Window 'reader-duplicate-tab' $null 'Duplicate view beside'
     }

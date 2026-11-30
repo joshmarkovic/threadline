@@ -317,6 +317,7 @@ function Invoke-SharedPrPanesProof([IntPtr]$Window) {
     $null = Wait-PrReader 'the exact saved draft with its editor collapsed' {
         param($pr) $pr.review_draft.id -ceq $draft -and $pr.review_draft.saved -and $pr.review_draft.collapsed
     }
+    Click-AccountControl $Window 'reader-layout-options'
     Wait-For 'open the same downloaded pull request beside its original view' {
         Invoke-OwnedFixtureControl $Window 'reader-duplicate-tab' $null 'Duplicate view beside'
     }

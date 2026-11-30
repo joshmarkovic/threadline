@@ -32,6 +32,7 @@ mod outbox;
 pub(crate) mod performance;
 mod pr;
 mod pr_view;
+mod pull_requests;
 mod remote;
 mod review_editor;
 mod review_threads;
@@ -208,6 +209,7 @@ pub(crate) struct ReaderWorkspace {
     layout_busy: bool,
     pending_tab_selection: Option<String>,
     surface_focus: FocusHandle,
+    inbox_focus: FocusHandle,
     focus: Vec<FocusHandle>,
     focus_events: Vec<Subscription>,
     maximized: bool,
@@ -240,6 +242,9 @@ pub(crate) struct ReaderWorkspace {
     dates_before: Entity<InputState>,
     counts: Option<SidebarCounts>,
     filters_open: bool,
+    layout_options_open: bool,
+    pull_requests: pull_requests::PullRequestList,
+    reading_from_inbox: bool,
     surface: Surface,
     history: history_view::HistoryState,
     activity: activity_view::ActivityState,
@@ -267,6 +272,7 @@ pub(crate) struct ReaderWorkspace {
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Surface {
     Browse,
+    PullRequests,
     Activity,
     NotificationSettings,
     Outbox,
@@ -677,6 +683,7 @@ impl ReaderWorkspace {
             layout_busy: false,
             pending_tab_selection: None,
             surface_focus: cx.focus_handle(),
+            inbox_focus: cx.focus_handle(),
             focus: Vec::new(),
             focus_events: Vec::new(),
             maximized: false,
@@ -709,6 +716,9 @@ impl ReaderWorkspace {
             dates_before,
             counts: None,
             filters_open: false,
+            layout_options_open: false,
+            pull_requests: Default::default(),
+            reading_from_inbox: false,
             surface: Surface::Browse,
             history: history_view::HistoryState::default(),
             activity: activity_view::ActivityState::default(),
@@ -826,8 +836,10 @@ impl ReaderWorkspace {
                         this.status = Some("Could not schedule a refresh of monitored items.");
                     }
                 }
-                if this.surface == Surface::Browse {
+                if this.surface == Surface::Browse && !this.reading_from_inbox {
                     this.browse(false, window, cx);
+                } else if this.surface == Surface::PullRequests {
+                    this.refresh_pull_requests(window, cx);
                 }
                 this.refresh_sidebar_counts(window, cx);
                 this.refresh_tab_summaries(window, cx);
@@ -840,6 +852,8 @@ impl ReaderWorkspace {
             self.focus
                 .get(self.layout.focused_pane)
                 .unwrap_or(&self.surface_focus)
+        } else if self.surface == Surface::PullRequests {
+            &self.inbox_focus
         } else {
             &self.surface_focus
         }
@@ -910,6 +924,9 @@ impl ReaderWorkspace {
             self.maximized = false;
             self.filter = BrowseFilter::default();
             self.surface = Surface::Browse;
+            self.pull_requests = Default::default();
+            self.reading_from_inbox = false;
+            self.layout_options_open = false;
             self.history = history_view::HistoryState::default();
             self.activity = activity_view::ActivityState::default();
             self.sync_panel = None;
@@ -943,6 +960,9 @@ impl ReaderWorkspace {
             self.initial_browse = account.map(|_| self.list_generation);
         }
         self.repositories = repositories;
+        if !changed && scope_changed {
+            self.pull_requests.selection_changed();
+        }
         if changed {
             self.adopt_sync_snapshot(window, cx);
         }
@@ -975,7 +995,7 @@ impl ReaderWorkspace {
                         let summaries = store.tab_summaries(account, &open_items(&layout))?;
                         Ok(Some((layout, maximized, summaries)))
                     },
-                    |this, result, window, cx| {
+                    move |this, result, window, cx| {
                         this.layout_busy = false;
                         match result {
                             Ok(Some((mut layout, maximized, summaries))) => {
@@ -996,6 +1016,30 @@ impl ReaderWorkspace {
                                 this.status = Some("The saved workspace could not be loaded.")
                             }
                         }
+                        if this.initial_browse.is_some()
+                            && this.surface == Surface::Browse
+                            && this.layout.panes.iter().all(|pane| pane.tabs.is_empty())
+                        {
+                            this.show_pull_requests(window, cx);
+                            this.launch(
+                                window,
+                                cx,
+                                move |store| {
+                                    Ok((
+                                        store.reader_views(account)?,
+                                        store.sidebar_counts(account, ReaderScope::Selected)?,
+                                    ))
+                                },
+                                |this, result, _, _| {
+                                    if let Ok((views, counts)) = result {
+                                        this.saved = views;
+                                        if this.scope == ReaderScope::Selected {
+                                            this.counts = Some(counts);
+                                        }
+                                    }
+                                },
+                            );
+                        }
                         this.load_visible(window, cx);
                         this.browse_after_visible_restore(window, cx);
                         this.maybe_start_sync();
@@ -1007,7 +1051,11 @@ impl ReaderWorkspace {
                 );
             }
             if !changed && scope_changed && self.initial_browse.is_none() {
-                self.browse(false, window, cx);
+                if self.surface == Surface::PullRequests {
+                    self.refresh_pull_requests(window, cx);
+                } else if self.surface == Surface::Browse {
+                    self.browse(false, window, cx);
+                }
             }
         }
         cx.notify();
@@ -1174,6 +1222,7 @@ impl ReaderWorkspace {
         self.initial_browse = None;
         let after = more.then_some(self.next).flatten();
         self.surface = Surface::Browse;
+        self.reading_from_inbox = false;
         let scope = self.scope;
         let filter = self.filter.clone();
         self.list_generation += 1;
@@ -1244,6 +1293,7 @@ impl ReaderWorkspace {
     }
 
     fn local_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reading_from_inbox = false;
         let Some(account) = self.account else { return };
         let phrase = self.search.read(cx).value().to_string();
         if phrase.trim().is_empty() {

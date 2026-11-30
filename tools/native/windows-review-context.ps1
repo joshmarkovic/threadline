@@ -164,6 +164,7 @@ function Invoke-ReviewContextProof([IntPtr]$Window, [string]$Profile) {
     }
     Click-AccountControl $Window 'reader-tab-0-0'
     $null = Wait-ExactFixtureReview $draftId $head
+    Click-AccountControl $Window 'reader-layout-options'
     Wait-For 'the owned Duplicate view beside accessibility action' {
         Invoke-OwnedFixtureControl $Window 'reader-duplicate-tab' $null 'Duplicate view beside'
     }

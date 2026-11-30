@@ -1170,7 +1170,7 @@ fn it_018_repository_inline_feed_finds_an_edit_on_an_unopened_pr_without_fetchin
 fn it_018_unopened_old_pr_discovers_recent_reviews_changes_and_new_head_check_targets() {
     use threadline_core::github::reader::{
         Page,
-        activity::{OpenPull, PullActivity, PullEvent},
+        activity::{OpenPull, PullActivity, PullEvent, PullTriage},
     };
     use threadline_storage::{
         notifications::{Category, EventActor},
@@ -1205,6 +1205,12 @@ fn it_018_unopened_old_pr_discovers_recent_reviews_changes_and_new_head_check_ta
         id: id(420),
         node: "PR_420".into(),
         updated_at: START + 100,
+        title: Some("Pull request observed from the index".into()),
+        triage: PullTriage {
+            draft: Some(true),
+            review_requested: Some(true),
+            ..Default::default()
+        },
     };
     store
         .commit_open_pull_index(
@@ -1230,12 +1236,28 @@ fn it_018_unopened_old_pr_discovers_recent_reviews_changes_and_new_head_check_ta
         .unwrap()
         .unwrap();
     assert!(store.current_pr_revision(account, item).unwrap().is_none());
+    let inbox = store.pull_inbox(account).unwrap();
+    assert_eq!(inbox.len(), 1);
+    assert_eq!(inbox[0].row.item, item);
+    assert_eq!(
+        inbox[0].group,
+        threadline_storage::reader::PullInboxGroup::Draft
+    );
     let timeline = claim_for(&store, &mut clock, PrActivityRead::Timeline);
     assert_eq!(timeline.target.item, Some(item));
     assert_eq!(timeline.since_ms, Some(START - 300_000));
     let page = |events, next, partial| PullActivity {
-        identity: identity(),
-        title: "Pull request observed from the index".into(),
+        identity: OpenPull {
+            updated_at: START + 101,
+            triage: PullTriage {
+                draft: Some(false),
+                review_requested: Some(false),
+                review_decision: threadline_core::github::reader::Reported::Value(
+                    "APPROVED".into(),
+                ),
+            },
+            ..identity()
+        },
         closed: false,
         merged: false,
         base: "a".repeat(40),
@@ -1272,31 +1294,50 @@ fn it_018_unopened_old_pr_discovers_recent_reviews_changes_and_new_head_check_ta
     drop(store);
     let store = Store::open_profile(temp.path()).unwrap();
     let next = claim_for(&store, &mut clock, PrActivityRead::Timeline);
+    assert_eq!(
+        store.pull_inbox(account).unwrap()[0].group,
+        threadline_storage::reader::PullInboxGroup::Approved
+    );
     assert_eq!(next.cursor.as_deref(), Some("next"));
     assert_eq!(next.since_ms, timeline.since_ms);
+    let mut cleared = page(
+        vec![
+            formal(6, START + 5),
+            PullEvent::Ready {
+                actor,
+                at: START + 7,
+            },
+            PullEvent::Requested {
+                actor,
+                at: START + 12,
+                user: "test".into(),
+            },
+        ],
+        None,
+        false,
+    );
+    cleared.identity.triage.review_decision = threadline_core::github::reader::Reported::Null;
     store
-        .commit_pull_activity(
-            &next,
-            page(
-                vec![
-                    formal(6, START + 5),
-                    PullEvent::Ready {
-                        actor,
-                        at: START + 7,
-                    },
-                    PullEvent::Requested {
-                        actor,
-                        at: START + 12,
-                        user: "test".into(),
-                    },
-                ],
-                None,
-                false,
-            ),
-            clock,
-            "UTC",
+        .record_pr_revision(
+            account,
+            item,
+            &threadline_storage::resources::CommitOid::parse(&cleared.base).unwrap(),
+            &threadline_storage::resources::CommitOid::parse(&cleared.head).unwrap(),
+            None,
+            &threadline_storage::pr::PrHeader {
+                review_decision: Some("APPROVED".into()),
+                ..Default::default()
+            },
+            cleared.identity.updated_at,
         )
         .unwrap();
+    store
+        .commit_pull_activity(&next, cleared, clock, "UTC")
+        .unwrap();
+    assert_eq!(
+        store.pull_inbox(account).unwrap()[0].group,
+        threadline_storage::reader::PullInboxGroup::OtherOpen
+    );
     assert_eq!(
         store
             .process_notification_events(account, clock + 1, "UTC", true, 20)

@@ -7,7 +7,7 @@ use crate::{
     resources::CommitOid,
 };
 use threadline_core::github::reader::{
-    Page,
+    Page, Reported,
     activity::{OpenPull, PullActivity},
 };
 
@@ -103,10 +103,10 @@ fn identify(
     claim: &ReadClaim,
     identity: &OpenPull,
     fields: PullRequestUpdate,
-    title: Change<String>,
     closed: Change<bool>,
+    now: i64,
 ) -> Result<ItemId> {
-    ingest_in(
+    let item = ingest_in(
         tx,
         claim.account,
         ItemLocator {
@@ -120,11 +120,31 @@ fn identify(
                 details: fields,
             }),
             remote_updated_at: UtcMillis(identity.updated_at),
-            title,
+            title: identity
+                .title
+                .clone()
+                .map_or(Change::Missing, Change::Value),
             body: Change::Missing,
             closed,
         },
-    )
+    )?;
+    let facts = &identity.triage;
+    let decision = match &facts.review_decision {
+        Reported::Value(value) => Some(value.as_str()),
+        Reported::Null => Some("NONE"),
+        Reported::Absent => None,
+    };
+    tx.prepare_cached(
+        "INSERT INTO pull_inbox_state(item_id,updated_at,draft,review_requested,review_decision,observed_at)
+         VALUES(?1,?2,?3,?4,?5,?6)
+         ON CONFLICT(item_id) DO UPDATE SET
+           updated_at=excluded.updated_at,observed_at=max(observed_at,excluded.observed_at),
+           draft=coalesce(excluded.draft,CASE WHEN updated_at=excluded.updated_at THEN draft END),
+           review_requested=coalesce(excluded.review_requested,CASE WHEN updated_at=excluded.updated_at THEN review_requested END),
+           review_decision=coalesce(excluded.review_decision,CASE WHEN updated_at=excluded.updated_at THEN review_decision END)
+         WHERE excluded.updated_at>=updated_at",
+    )?.execute(params![item, identity.updated_at, facts.draft, facts.review_requested, decision, now])?;
+    Ok(item)
 }
 
 enum Incomplete {
@@ -205,7 +225,7 @@ impl Store {
             for row in page.records {
                 let item = identify(
                     tx, claim, &row, PullRequestUpdate::default(),
-                    Change::Missing, Change::Value(false),
+                    Change::Value(false), now,
                 )?;
                 enroll_item(
                     tx, claim.account, claim.target.repository, item, now, false, row.updated_at,
@@ -267,8 +287,8 @@ impl Store {
                 claim,
                 &page.identity,
                 fields,
-                Change::Value(page.title),
                 Change::Value(page.closed),
+                now,
             )? != item
             {
                 return Err(Error::Conflict("PR provider identity changed"));

@@ -51,6 +51,8 @@ Browser sign-in requires the official GitHub CLI on the device running Threadlin
 
 On **Home**, choose **Refresh all** to update the repository list and refresh monitored repositories. Open **Settings → Synchronization** to review sync status or change how Threadline refreshes in the background.
 
+On **Home**, choose **Pull requests** to see open PRs from your monitored repositories grouped by review status and draft state. Select a title to read the PR, then choose **← Pull requests** to return to the list. While reading, open **Layout** to split a pane, move a tab, or reopen a closed tab.
+
 ### Connect organization repositories
 
 1. On the Welcome screen, or under **Settings → GitHub account → Add account**, enter an organization repository you can access, such as `example-org/project`.

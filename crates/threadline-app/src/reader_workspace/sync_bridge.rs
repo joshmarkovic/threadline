@@ -91,8 +91,14 @@ impl ReaderWorkspace {
             for tab in visible {
                 self.load_tab(tab, window, cx);
             }
-            if self.surface == Surface::Browse && self.search_hits.is_none() && !self.list_busy {
+            if self.surface == Surface::Browse
+                && !self.reading_from_inbox
+                && self.search_hits.is_none()
+                && !self.list_busy
+            {
                 self.browse(false, window, cx);
+            } else if self.surface == Surface::PullRequests {
+                self.refresh_pull_requests(window, cx);
             }
         }
         cx.notify();

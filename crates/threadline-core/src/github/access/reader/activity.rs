@@ -11,6 +11,15 @@ pub struct OpenPull {
     pub id: NonZeroU64,
     pub node: String,
     pub updated_at: i64,
+    pub title: Option<String>,
+    pub triage: PullTriage,
+}
+
+#[derive(Default)]
+pub struct PullTriage {
+    pub draft: Option<bool>,
+    pub review_requested: Option<bool>,
+    pub review_decision: Reported<String>,
 }
 
 #[derive(Deserialize)]
@@ -20,6 +29,10 @@ struct IndexRow {
     node_id: String,
     updated_at: String,
     base: Base,
+    title: Option<String>,
+    draft: Option<bool>,
+    requested_reviewers: Option<Vec<serde::de::IgnoredAny>>,
+    requested_teams: Option<Vec<serde::de::IgnoredAny>>,
 }
 #[derive(Deserialize)]
 struct Base {
@@ -32,7 +45,6 @@ struct RepositoryId {
 
 pub struct PullActivity {
     pub identity: OpenPull,
-    pub title: String,
     pub closed: bool,
     pub merged: bool,
     pub base: String,
@@ -71,6 +83,7 @@ pub enum PullEvent {
 const QUERY: &str = r#"query ThreadlinePullActivity($owner:String!,$name:String!,$number:Int!,$since:DateTime!,$cursor:String) {
   repository(owner:$owner,name:$name) { databaseId name owner {login}
     pullRequest(number:$number) { id fullDatabaseId number title closed merged updatedAt baseRefOid headRefOid
+      isDraft reviewDecision reviewRequests(first:1) { totalCount }
       timelineItems(first:20,after:$cursor,since:$since,itemTypes:[PULL_REQUEST_REVIEW,READY_FOR_REVIEW_EVENT,MERGED_EVENT,REVIEW_REQUESTED_EVENT]) {
         pageInfo { hasNextPage endCursor } nodes { __typename
           ... on PullRequestReview { fullDatabaseId state body submittedAt author { ...ActorFacts } }
@@ -101,11 +114,23 @@ impl GitHubReader<'_> {
                 if row.base.repo.id.get() != self.repository.get() {
                     return Err(pr::identity_mismatch());
                 }
+                let requested = match (&row.requested_reviewers, &row.requested_teams) {
+                    (Some(users), _) if !users.is_empty() => Some(true),
+                    (_, Some(teams)) if !teams.is_empty() => Some(true),
+                    (Some(_), Some(_)) => Some(false),
+                    _ => None,
+                };
                 Ok(OpenPull {
                     number: ItemNumber::new(row.number),
                     id: row.id,
                     node: wire::opaque_id(row.node_id)?,
                     updated_at: wire::millis(&row.updated_at)?,
+                    title: row.title,
+                    triage: PullTriage {
+                        draft: row.draft,
+                        review_requested: requested,
+                        ..Default::default()
+                    },
                 })
             },
         )
@@ -191,8 +216,16 @@ impl GitHubReader<'_> {
                 id: row.full_database_id.number()?,
                 node: wire::opaque_id(row.id)?,
                 updated_at: wire::millis(&row.updated_at)?,
+                title: Some(row.title),
+                triage: PullTriage {
+                    draft: row.is_draft,
+                    review_decision: match row.review_decision {
+                        Reported::Null if !reply.errors.is_empty() => Reported::Absent,
+                        value => value,
+                    },
+                    review_requested: row.review_requests.map(|requests| requests.total_count > 0),
+                },
             },
-            title: row.title,
             closed: row.closed,
             merged: row.merged,
             base: wire::oid(row.base_ref_oid)?,
@@ -240,7 +273,16 @@ struct Pull {
     updated_at: String,
     base_ref_oid: String,
     head_ref_oid: String,
+    is_draft: Option<bool>,
+    #[serde(default, deserialize_with = "wire::reported")]
+    review_decision: Reported<String>,
+    review_requests: Option<ReviewRequests>,
     timeline_items: Option<Timeline>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewRequests {
+    total_count: u64,
 }
 #[derive(Deserialize)]
 #[serde(untagged)]

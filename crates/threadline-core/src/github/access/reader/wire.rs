@@ -413,7 +413,7 @@ pub(super) struct Search {
     pub items: Vec<Issue>,
 }
 
-fn reported<'de, D: Deserializer<'de>, T: DeserializeOwned>(
+pub(super) fn reported<'de, D: Deserializer<'de>, T: DeserializeOwned>(
     deserializer: D,
 ) -> Result<Reported<T>, D::Error> {
     Ok(Option::<T>::deserialize(deserializer)?.map_or(Reported::Null, Reported::Value))

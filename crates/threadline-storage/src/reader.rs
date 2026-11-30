@@ -3,6 +3,7 @@ mod discussion;
 mod downloads;
 mod images;
 mod ingest;
+mod pull_inbox;
 mod search;
 mod timeline;
 use crate::{
@@ -15,6 +16,7 @@ pub use images::*;
 mod metadata;
 pub use ingest::*;
 pub use metadata::*;
+pub use pull_inbox::*;
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter, types::Value};
 pub use search::*;
 use serde::{Deserialize, Serialize};

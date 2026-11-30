@@ -464,7 +464,7 @@ impl ReaderWorkspace {
                 }),
             ]
         });
-        let browsing = self.surface == Surface::Browse;
+        let browsing = self.surface == Surface::Browse && !self.reading_from_inbox;
         let review_view = browsing && self.filter.reviewer.is_some();
         let assigned_view = browsing && !review_view && self.filter.assignee.is_some();
         let pinned_view = browsing && self.filter.pinned_only;
@@ -478,6 +478,20 @@ impl ReaderWorkspace {
                 .child(nav_heading(title, palette))
         };
         let inbox = group("Inbox")
+            .child(
+                self.observed_control(
+                    "reader-pull-requests",
+                    nav("reader-pull-requests", "Pull requests")
+                        .selected(
+                            self.surface == Surface::PullRequests
+                                || (self.surface == Surface::Browse && self.reading_from_inbox),
+                        )
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.show_pull_requests(window, cx)),
+                        ),
+                    false,
+                ),
+            )
             .child(rail(
                 zone,
                 "reader-review",
@@ -1732,6 +1746,8 @@ impl ReaderWorkspace {
     }
 
     fn workspace_commands(&self, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let pane = &self.layout.panes[self.layout.focused_pane];
+        let split = self.layout.panes.len() > 1;
         let layout = |id: &'static str, label: &'static str, action: LayoutAction| {
             let button = quiet(id, label)
                 .xsmall()
@@ -1745,117 +1761,153 @@ impl ReaderWorkspace {
                 self.observed_control(id, button, false)
             }
         };
-        let divider = || {
-            div()
-                .w(px(1.))
-                .h(px(16.))
-                .mx_1()
-                .flex_shrink_0()
-                .bg(palette.border)
-        };
-        let maximize = self.observed_control(
-            "reader-maximize-pane",
-            quiet(
-                "reader-maximize-pane",
-                if self.maximized {
-                    "Restore panes"
-                } else {
-                    "Maximize pane"
-                },
-            )
-            .xsmall()
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.maximized = !this.maximized;
-                this.save_layout(this.layout.clone(), window, cx);
-            })),
-            false,
-        );
-        div()
-            .flex_shrink_0()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_0p5()
-            .px_2()
-            .py_1()
-            .border_b_1()
-            .border_color(palette.border)
-            .bg(palette.surface)
-            .child(
-                quiet("reader-back", "Back")
-                    .xsmall()
-                    .disabled(self.back.is_empty() || self.layout_busy)
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.navigate_history(false, window, cx)),
-                    ),
-            )
-            .child(
-                quiet("reader-forward", "Forward")
-                    .xsmall()
-                    .disabled(self.forward.is_empty() || self.layout_busy)
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.navigate_history(true, window, cx)),
-                    ),
-            )
-            .child(divider())
-            .child(layout("reader-split", "Split pane", LayoutAction::Split))
-            .child(layout(
-                "reader-focus-pane",
-                "Switch pane",
-                LayoutAction::Focus,
-            ))
-            .child(maximize)
-            .child(layout(
-                "reader-narrow-pane",
-                "Narrow pane",
-                LayoutAction::Resize(-0.06),
-            ))
-            .child(layout(
-                "reader-widen-pane",
-                "Widen pane",
-                LayoutAction::Resize(0.06),
-            ))
-            .child(layout(
-                "reader-close-pane",
-                "Close pane",
-                LayoutAction::ClosePane,
-            ))
-            .child(divider())
-            .child(layout(
+        let mut bar = div().flex().items_center().gap_1().px_2().py_1();
+        if self.reading_from_inbox {
+            bar =
+                bar.child(quiet("reader-back-to-pulls", "← Pull requests").on_click(
+                    cx.listener(|this, _, window, cx| this.show_pull_requests(window, cx)),
+                ));
+        } else {
+            bar = bar
+                .child(
+                    quiet("reader-back", "Back")
+                        .xsmall()
+                        .disabled(self.back.is_empty() || self.layout_busy)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.navigate_history(false, window, cx)
+                        })),
+                )
+                .child(
+                    quiet("reader-forward", "Forward")
+                        .xsmall()
+                        .disabled(self.forward.is_empty() || self.layout_busy)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.navigate_history(true, window, cx)
+                        })),
+                );
+        }
+        bar = bar.child(div().flex_1());
+        if pane.active.is_some() {
+            bar = bar.child(layout(
                 "reader-close-tab",
                 "Close tab",
                 LayoutAction::CloseTab,
-            ))
-            .child(
-                quiet("reader-reopen-tab", "Reopen tab")
-                    .xsmall()
-                    .on_click(cx.listener(|this, _, window, cx| this.reopen(window, cx))),
-            )
-            .child(layout("reader-move-tab", "Move tab", LayoutAction::MoveTab))
-            .child(layout(
-                "reader-reorder-tab",
-                "Tab left",
-                LayoutAction::Reorder,
-            ))
-            .child(
-                quiet("reader-duplicate-tab", "Duplicate view beside")
+            ));
+        }
+        if pane.active.is_some() || split || self.maximized {
+            bar = bar.child(
+                self.observed_control(
+                    "reader-maximize-pane",
+                    quiet(
+                        "reader-maximize-pane",
+                        if self.maximized {
+                            "Restore panes"
+                        } else {
+                            "Maximize pane"
+                        },
+                    )
                     .xsmall()
                     .on_click(cx.listener(|this, _, window, cx| {
-                        if let Some(tab) = this
-                            .layout
-                            .panes
-                            .get(this.layout.focused_pane)
-                            .and_then(|pane| pane.active.and_then(|i| pane.tabs.get(i)))
-                        {
-                            this.open(tab.item, None, OpenTab::DuplicateBeside, window, cx);
-                        }
+                        this.maximized = !this.maximized;
+                        this.save_layout(this.layout.clone(), window, cx);
                     })),
-            )
-            .into_any_element()
+                    false,
+                ),
+            );
+        }
+        bar = bar.child(
+            self.observed_control(
+                "reader-layout-options",
+                quiet("reader-layout-options", "Layout")
+                    .selected(self.layout_options_open)
+                    .xsmall()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.layout_options_open = !this.layout_options_open;
+                        cx.notify();
+                    })),
+                false,
+            ),
+        );
+        let mut toolbar = div()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .border_b_1()
+            .border_color(palette.border)
+            .bg(palette.surface)
+            .child(bar);
+        if self.layout_options_open {
+            let mut options = div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_1()
+                .px_2()
+                .pb_1()
+                .id("reader-layout-actions")
+                .role(Role::Group)
+                .aria_label("Layout actions");
+            if self.layout.panes.len() < MAX_PANES {
+                options = options.child(layout("reader-split", "Split pane", LayoutAction::Split));
+            }
+            if split {
+                options = options
+                    .child(layout(
+                        "reader-focus-pane",
+                        "Switch pane",
+                        LayoutAction::Focus,
+                    ))
+                    .child(layout(
+                        "reader-narrow-pane",
+                        "Narrow pane",
+                        LayoutAction::Resize(-0.06),
+                    ))
+                    .child(layout(
+                        "reader-widen-pane",
+                        "Widen pane",
+                        LayoutAction::Resize(0.06),
+                    ))
+                    .child(layout(
+                        "reader-close-pane",
+                        "Close pane",
+                        LayoutAction::ClosePane,
+                    ));
+                if pane.active.is_some() {
+                    options =
+                        options.child(layout("reader-move-tab", "Move tab", LayoutAction::MoveTab));
+                }
+            }
+            if pane.active.is_some_and(|index| index > 0) {
+                options = options.child(layout(
+                    "reader-reorder-tab",
+                    "Tab left",
+                    LayoutAction::Reorder,
+                ));
+            }
+            if let Some(item) = self.active_tab().map(|tab| tab.item) {
+                options = options.child(
+                    quiet("reader-duplicate-tab", "Duplicate view beside")
+                        .xsmall()
+                        .disabled(self.layout_busy)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open(item, None, OpenTab::DuplicateBeside, window, cx)
+                        })),
+                );
+            }
+            options = options.child(
+                quiet("reader-reopen-tab", "Reopen tab")
+                    .xsmall()
+                    .disabled(self.layout_busy)
+                    .on_click(cx.listener(|this, _, window, cx| this.reopen(window, cx))),
+            );
+            toolbar = toolbar.child(options);
+        }
+        toolbar.into_any_element()
     }
 
     fn workspace_upper_surface(&self, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         match self.surface {
+            Surface::PullRequests=>self.pull_requests_surface(palette, cx),
             Surface::Browse=>self.browse_view(palette,cx).into_any_element(),
             Surface::Outbox=>self.outbox_view(palette,cx),
             Surface::History=>self.history_surface(palette,cx),
@@ -1908,19 +1960,20 @@ impl ReaderWorkspace {
             .flex()
             .flex_col()
             .children(
-                (self.surface != Surface::Browse || !self.maximized).then(|| {
-                    let surface = self.workspace_upper_surface(palette, cx);
-                    if browsing_pr_conversation {
-                        div()
-                            .id("reader-browse-scroll")
-                            .overflow_y_scroll()
-                            .max_h(gpui_kit::relative(0.3))
-                            .child(surface)
-                            .into_any_element()
-                    } else {
-                        surface
-                    }
-                }),
+                (self.surface != Surface::Browse || (!self.maximized && !self.reading_from_inbox))
+                    .then(|| {
+                        let surface = self.workspace_upper_surface(palette, cx);
+                        if browsing_pr_conversation {
+                            div()
+                                .id("reader-browse-scroll")
+                                .overflow_y_scroll()
+                                .max_h(gpui_kit::relative(0.3))
+                                .child(surface)
+                                .into_any_element()
+                        } else {
+                            surface
+                        }
+                    }),
             );
         if self.surface == Surface::Browse {
             let panes = self
@@ -1983,35 +2036,44 @@ impl Render for ReaderWorkspace {
             .min_h_0()
             .min_w_0()
             .on_action(cx.listener(|this, _: &ReaderFind, window, cx| {
+                if this.surface != Surface::Browse || this.reading_from_inbox || this.maximized {
+                    this.maximized = false;
+                    this.browse(false, window, cx);
+                }
                 this.search.focus_handle(cx).focus(window, cx)
             }))
-            .on_action(cx.listener(|this, _: &ReaderSplit, window, cx| {
-                this.edit_layout(LayoutAction::Split, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &ReaderCycle, window, cx| {
-                this.edit_layout(LayoutAction::Cycle, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &ReaderFocus, window, cx| {
-                this.edit_layout(LayoutAction::Focus, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &ReaderClose, window, cx| {
-                this.edit_layout(LayoutAction::CloseTab, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &ReaderReopen, window, cx| this.reopen(window, cx)))
-            .on_action(cx.listener(|this, _: &ReaderMove, window, cx| {
-                this.edit_layout(LayoutAction::MoveTab, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &ReaderDraft, window, cx| {
-                if let Some(tab) = this
-                    .layout
-                    .panes
-                    .get(this.layout.focused_pane)
-                    .and_then(|pane| pane.active.and_then(|i| pane.tabs.get(i)))
-                    .cloned()
-                {
-                    this.edit(tab, DraftKind::Comment, window, cx);
-                }
-            }))
+            .when(self.surface == Surface::Browse, |workspace| {
+                workspace
+                    .on_action(cx.listener(|this, _: &ReaderSplit, window, cx| {
+                        this.edit_layout(LayoutAction::Split, window, cx)
+                    }))
+                    .on_action(cx.listener(|this, _: &ReaderCycle, window, cx| {
+                        this.edit_layout(LayoutAction::Cycle, window, cx)
+                    }))
+                    .on_action(cx.listener(|this, _: &ReaderFocus, window, cx| {
+                        this.edit_layout(LayoutAction::Focus, window, cx)
+                    }))
+                    .on_action(cx.listener(|this, _: &ReaderClose, window, cx| {
+                        this.edit_layout(LayoutAction::CloseTab, window, cx)
+                    }))
+                    .on_action(
+                        cx.listener(|this, _: &ReaderReopen, window, cx| this.reopen(window, cx)),
+                    )
+                    .on_action(cx.listener(|this, _: &ReaderMove, window, cx| {
+                        this.edit_layout(LayoutAction::MoveTab, window, cx)
+                    }))
+                    .on_action(cx.listener(|this, _: &ReaderDraft, window, cx| {
+                        if let Some(tab) = this
+                            .layout
+                            .panes
+                            .get(this.layout.focused_pane)
+                            .and_then(|pane| pane.active.and_then(|i| pane.tabs.get(i)))
+                            .cloned()
+                        {
+                            this.edit(tab, DraftKind::Comment, window, cx);
+                        }
+                    }))
+            })
             .children(self.remote_error.as_ref().map(|error| {
                 div()
                     .id("reader-network-status")

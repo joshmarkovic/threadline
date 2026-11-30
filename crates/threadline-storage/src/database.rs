@@ -15,7 +15,7 @@ use tempfile::{Builder, NamedTempFile};
 use crate::{Error, Result, queue::hold_restored_dispatch};
 
 pub const DATABASE_FILENAME: &str = "threadline.sqlite3";
-pub const SCHEMA_VERSION: u32 = 19;
+pub const SCHEMA_VERSION: u32 = 20;
 const APPLICATION_ID: u32 = 0x5448_5244;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(3);
 const BACKUP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -335,6 +335,24 @@ fn migrate(connection: &mut Connection, path: &Path) -> Result<Option<PathBuf>> 
                  ) WITHOUT ROWID, STRICT;",
             )?;
             tx.pragma_update(None, "user_version", 19)?;
+        }
+        if version < 20 {
+            tx.execute_batch(
+                "CREATE TABLE pull_inbox_state (
+                    item_id INTEGER PRIMARY KEY REFERENCES items(id),
+                    updated_at INTEGER NOT NULL,
+                    observed_at INTEGER NOT NULL,
+                    draft INTEGER CHECK(draft IN (0,1)),
+                    review_requested INTEGER CHECK(review_requested IN (0,1)),
+                    review_decision TEXT
+                 ) STRICT;
+                 CREATE INDEX items_open_pull_inbox ON items(account_id,repository_id)
+                    WHERE kind='pull_request' AND closed=0;
+                 UPDATE scheduled_reads SET etag=NULL,last_modified=NULL,validator_revision=NULL,
+                    walk_etag=NULL,walk_modified=NULL,walk_revision=NULL
+                 WHERE family='references' AND revision='activity-open-pulls';",
+            )?;
+            tx.pragma_update(None, "user_version", 20)?;
         }
         check_foreign_keys(tx)?;
         Ok(backup)

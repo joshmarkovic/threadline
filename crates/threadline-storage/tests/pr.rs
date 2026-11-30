@@ -109,6 +109,105 @@ fn input(
         fetched_at_ms: 100,
     }
 }
+
+#[test]
+fn pull_inbox_upgrades_cached_prs_and_groups_only_monitored_open_items() {
+    use threadline_storage::reader::PullInboxGroup::*;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DATABASE_FILENAME);
+    let store = Store::open(&path).unwrap();
+    let (account, repo, other) = setup(&store);
+    let mut expected = Vec::new();
+    for (number, draft, decision, reviewers, group) in [
+        (1, false, Some("REVIEW_REQUIRED"), vec![], NeedsReview),
+        (2, false, Some("APPROVED"), vec!["pat"], NeedsReview),
+        (
+            3,
+            false,
+            Some("CHANGES_REQUESTED"),
+            vec!["pat"],
+            ChangesRequested,
+        ),
+        (4, false, Some("APPROVED"), vec![], Approved),
+        (5, true, Some("REVIEW_REQUIRED"), vec!["pat"], Draft),
+    ] {
+        let item = ingest(&store, account, repo, number, true, "body", 20);
+        store
+            .record_pr_revision(
+                account,
+                item,
+                &oid('a'),
+                &oid('b'),
+                None,
+                &PrHeader {
+                    draft: Some(draft),
+                    review_decision: decision.map(str::to_owned),
+                    requested_reviewers: Some(reviewers.into_iter().map(str::to_owned).collect()),
+                    ..Default::default()
+                },
+                20,
+            )
+            .unwrap();
+        expected.push((item, group));
+    }
+    expected.push((other, OtherOpen));
+    ingest(&store, account, repo, 6, false, "issue", 20);
+    let closed = ingest(&store, account, repo, 7, true, "closed later", 20);
+    drop(store);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute("UPDATE items SET closed=1 WHERE id=?", [closed])
+        .unwrap();
+    db.execute_batch(
+        "DROP TABLE pull_inbox_state; DROP INDEX items_open_pull_inbox; PRAGMA user_version=19;",
+    )
+    .unwrap();
+    drop(db);
+    let store = Store::open(&path).unwrap();
+    assert!(store.migration_backup().is_some());
+    let rows = store.pull_inbox(account).unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|r| (r.row.item, r.group))
+            .collect::<Vec<_>>(),
+        expected
+    );
+    let stranger = store.ensure_account("github.com", 99).unwrap();
+    assert!(store.pull_inbox(stranger).unwrap().is_empty());
+    store
+        .select_github_repository(account, repo, false)
+        .unwrap();
+    assert!(store.pull_inbox(account).unwrap().is_empty());
+}
+
+#[test]
+fn pull_inbox_respects_inventory_age_and_clears_unpinned_facts() {
+    use threadline_storage::reader::PullInboxGroup::*;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DATABASE_FILENAME);
+    let store = Store::open(&path).unwrap();
+    let (account, repo, pr) = setup(&store);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute(
+        "INSERT INTO pull_inbox_state(item_id,updated_at,observed_at,draft) VALUES(?,20,40,1)",
+        [pr],
+    )
+    .unwrap();
+    db.execute("INSERT INTO cached_resources(account_id,repository_id,family,coverage,last_validation_at_ms)
+        VALUES(?,?,'repository-items',2,41)", rusqlite::params![account, repo]).unwrap();
+    assert!(store.pull_inbox(account).unwrap().is_empty());
+    db.execute(
+        "UPDATE pull_inbox_state SET observed_at=42 WHERE item_id=?",
+        [pr],
+    )
+    .unwrap();
+    assert_eq!(store.pull_inbox(account).unwrap()[0].group, Draft);
+    store.clear_cache(account).unwrap();
+    assert!(store.pull_inbox(account).unwrap().is_empty());
+    assert_eq!(ingest(&store, account, repo, 70, true, "refetched", 20), pr);
+    assert_eq!(store.pull_inbox(account).unwrap()[0].group, OtherOpen);
+}
 fn file() -> PrRecord {
     PrRecord::File {
         path: "src/new.rs".into(),

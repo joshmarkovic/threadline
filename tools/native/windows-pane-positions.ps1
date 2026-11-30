@@ -97,6 +97,7 @@ function Invoke-CrossRepositoryPaneProof([IntPtr]$Window) {
         (& $sameArchive $left) -and $right.item -ne $seed.review_item -and $right.pull_request -and
             $right.repository -eq $seed.repository_id -and $reader.focused_pane -eq 1 -and $reader.outbox -eq $outbox
     }
+    Click-AccountControl $Window 'reader-layout-options'
     Click-AccountControl $Window 'reader-narrow-pane'
     $resized = Wait-PanePositions 'the focused right pane resized while the archive discussion and draft stayed put' {
         param($left, $right, $positions, $reader)
@@ -269,6 +270,7 @@ function Invoke-PaneLifecycleProof([IntPtr]$Window, [string]$Profile) {
         physical_height = $originalHeight; tab_counts = $narrow.cached_reader.tab_counts
     })
     $reordered = @($leftOrder[1], $leftOrder[0]) + @($leftOrder | Select-Object -Skip 2)
+    Click-AccountControl $Window 'reader-layout-options'
     Click-AccountControl $Window 'reader-reorder-tab'
     $null = Wait-PaneLayout 'the original archive tab moves one slot left in the same pane' {
         param($layout, $panes)
