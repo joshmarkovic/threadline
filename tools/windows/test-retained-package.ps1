@@ -19,7 +19,9 @@ $uninstaller = Join-Path $installed 'Uninstall.exe'
 $record = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Threadline.InstallTest'
 $server = 'HKCU:\Software\Classes\CLSID\{df3bb9a2-0794-44a6-b130-a35197093afe}\LocalServer32'
 $sender = 'HKCU:\Software\Classes\AppUserModelId\Threadline.InstallTest'
-$shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Threadline Installer Test.lnk'
+$programs = [Environment]::GetFolderPath('Programs')
+$shortcuts = 'Threadline Preview\Threadline.lnk', 'Threadline Installer Test.lnk', 'Threadline Preview.lnk' |
+    ForEach-Object { Join-Path $programs $_ }
 
 function Assert-Ordinary([string]$Path) {
     $item = Get-Item -LiteralPath $Path -Force
@@ -95,7 +97,7 @@ function New-RetentionRoot([string]$LocalDirectory,[string]$TempDirectory,[strin
 }
 
 Assert-Ordinary $EvidenceDirectory
-if (@($data,$installed,$record,$shortcut,$server,$sender | Where-Object {Test-Path -LiteralPath $_}).Count -gt 0 -or
+if ((Test-Path -LiteralPath (@($data,$installed,$record,$server,$sender) + $shortcuts)) -contains $true -or
     (Get-Process -Name threadline -ErrorAction SilentlyContinue)) { throw 'Use a dedicated Windows test user with no existing data or test install.' }
 foreach ($asset in @(@($Fixture,$FixtureSha256),@($Bootstrap,$BootstrapSha256),@($Predecessor,$PredecessorSha256),
     @($Current,$CurrentSha256),@($StageFailure,$StageFailureSha256))) {
@@ -185,7 +187,7 @@ try {
         if (!$remove.WaitForExit(120000) -or $remove.ExitCode -ne 0) { throw 'The final fixture uninstall failed.' }
     } finally { $remove.Dispose() }
     $watch = [Diagnostics.Stopwatch]::StartNew()
-    while (@($installed,$record,$shortcut,$server,$sender | Where-Object {Test-Path -LiteralPath $_}).Count -gt 0) {
+    while ((Test-Path -LiteralPath (@($installed,$record,$server,$sender) + $shortcuts)) -contains $true) {
         if ($watch.ElapsedMilliseconds -gt 20000) { throw 'Installed fixture registration remains.' }
         Start-Sleep -Milliseconds 100
     }

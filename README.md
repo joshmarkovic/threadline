@@ -4,19 +4,21 @@ Threadline is a native desktop client for GitHub issues and pull requests. It ke
 
 ## Install the Windows preview
 
-On Windows 11 x64, sign in to GitHub with an account that can access `joshmarkovic/threadline`, then download the installer. [Download Threadline for Windows (build 27)](https://github.com/joshmarkovic/threadline/releases/download/v0.1.0-local.27/Threadline-Setup-27.exe)
+On Windows 11 x64, sign in to GitHub with an account that can access `joshmarkovic/threadline`, then download the installer. [Download Threadline for Windows (build 28)](https://github.com/joshmarkovic/threadline/releases/download/v0.1.0-local.28/Threadline-Setup-28.exe)
 
 If you are signed in to GitHub CLI, you can also download the installer to the current folder from PowerShell.
 
 ```powershell
-gh release download v0.1.0-local.27 --repo joshmarkovic/threadline --pattern Threadline-Setup-27.exe
+gh release download v0.1.0-local.28 --repo joshmarkovic/threadline --pattern Threadline-Setup-28.exe
 ```
 
-Close Threadline if it is open, then run `Threadline-Setup-27.exe`. Setup preserves your workspace and settings on upgrade. Open **Threadline Installer Test** from Start and check the installed version under **Settings → Updates**.
+Close Threadline if it is open, then run `Threadline-Setup-28.exe`. Setup preserves your workspace and settings on upgrade. Open **Threadline** from Start and check the installed version under **Settings → Updates**.
+
+If your taskbar still shows **Threadline Installer Test**, unpin it and pin **Threadline** from the **Threadline Preview** folder in Start.
 
 The desktop updater checks GitHub anonymously. While releases are private, download each approved installer through your signed-in browser or GitHub CLI, then close Threadline and run it.
 
-For unattended deployment, run `Start-Process .\Threadline-Setup-27.exe -ArgumentList '/S' -Wait` from the download folder in PowerShell.
+For unattended deployment, run `Start-Process .\Threadline-Setup-28.exe -ArgumentList '/S' -Wait` from the download folder in PowerShell.
 
 ## Install from source
 

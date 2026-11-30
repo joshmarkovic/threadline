@@ -146,6 +146,21 @@ public static class ThreadlineToastShortcut
         finally { Marshal.FinalReleaseComObject(link); }
     }
 
+    public static bool CompatibleAppId(string linkPath, string expected, bool allowMissing)
+    {
+        object link = new ShellLink();
+        try
+        {
+            ((IPersistFile)link).Load(linkPath, 0);
+            var key = new PropertyKey { Format = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), Id = 5 };
+            PropVariant value;
+            ((IPropertyStore)link).GetValue(ref key, out value);
+            try { return (allowMissing && value.Type == 0) || (value.Type == 31 && Marshal.PtrToStringUni(value.String) == expected); }
+            finally { PropVariantClear(ref value); }
+        }
+        finally { Marshal.FinalReleaseComObject(link); }
+    }
+
     public static bool TargetsExecutable(string linkPath, string sender)
     {
         if (!File.Exists(linkPath)) return false;

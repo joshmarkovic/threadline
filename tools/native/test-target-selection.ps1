@@ -13,7 +13,7 @@ foreach ($definition in $parsed.FindAll({
     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
         $node.Name -in @('Test-FixturePair', 'Test-SameFixtureHit', 'Test-InElement', 'Get-FixtureCard', 'Get-ElementIdentity',
             'Test-ExactFixtureAction', 'Get-VerifiedCardWrapper', 'Test-NotificationCardRole', 'Test-DefaultFixtureContent',
-            'Test-DefaultCardWrapper', 'Test-CardWithAuxiliaryExpand', 'Test-WithinFixtureCard')
+            'Test-DefaultCardWrapper', 'Test-CardWithAuxiliaryExpand', 'Test-WithinFixtureCard', 'Get-CardTitleMatches')
 }, $false)) {
     . ([scriptblock]::Create($definition.Extent.Text))
 }
@@ -116,6 +116,11 @@ $observedExpand = New-TestNode observedExpand 42 $observedCard '' 'ControlType.B
 $observedSettings = New-TestNode observedSettings 42 $observedCard '' 'ControlType.Button' 'Button' 'SettingsButton'
 $observedDismiss = New-TestNode observedDismiss 42 $observedCard '' 'ControlType.Button' 'Button' 'DismissButton'
 $observedLabels = @($observedTitle, $observedBody)
+$sameNameSender = New-TestNode sender 42 $observedCard 'Threadline' 'ControlType.Text' 'TextBlock' 'AppName'
+$sameNameTitle = New-TestNode title 42 $observedCard 'Threadline' 'ControlType.Text' 'TextBlock' 'Title'
+$adjacentTitle = New-TestNode adjacentTitle 42 $card2 'Threadline' 'ControlType.Text' 'TextBlock' 'Title'
+$matches = @(Get-CardTitleMatches @($sameNameSender, $sameNameTitle, $adjacentTitle) $observedBody $root 42)
+Test-Assert ($matches.Count -eq 1 -and $matches[0].ID -ceq 'title') 'Select the card title when the sender and another notification share its name.'
 $adjacentExpand = New-TestNode adjacentExpand 42 $card2 '' 'ControlType.Button' 'Button' 'ExpandButton'
 $auxiliary = { param($Candidate) Test-CardWithAuxiliaryExpand $Candidate $observedLabels $observedExpand 42 }
 Test-Assert (Test-DefaultCardWrapper $observedCard $true $false $auxiliary) 'Accept the observed default ListViewItem with its distinct auxiliary ExpandButton.'

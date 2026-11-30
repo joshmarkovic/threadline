@@ -19,7 +19,12 @@ if (![Environment]::Is64BitProcess -or $env:PROCESSOR_ARCHITECTURE -cne 'AMD64')
 $install = Join-Path $env:LOCALAPPDATA 'Programs\Threadline Installer Test'
 $exe = Join-Path $install 'threadline.exe'
 $uninstall = Join-Path $install 'Uninstall.exe'
-$shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Threadline Installer Test.lnk'
+$programs = [Environment]::GetFolderPath('Programs')
+$shortcuts = @{
+    'Threadline' = Join-Path $programs 'Threadline Preview\Threadline.lnk'
+    'Threadline Installer Test' = Join-Path $programs 'Threadline Installer Test.lnk'
+    'Threadline Preview' = Join-Path $programs 'Threadline Preview.lnk'
+}
 $registration = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Threadline.InstallTest'
 $history = 'HKCU:\Software\Threadline.InstallTest'
 $fixtureDatabase = Join-Path $env:LOCALAPPDATA 'Threadline\Data\threadline.sqlite3'
@@ -62,13 +67,18 @@ function Assert-ProfileUnchanged {
 
 function Assert-Installed($Package) {
     $entry = Get-ItemProperty -LiteralPath $registration
-    if ($entry.InstallLocation -ine $install -or $entry.DisplayName -cne 'Threadline Installer Test' -or
+    $shortcut = $shortcuts[$entry.DisplayName]
+    $expectedName = if ($Package.schema -lt 14) { 'Threadline Installer Test' } elseif ($Package.build -eq $new.build) { 'Threadline' }
+    if (!$shortcut -or ($expectedName -and $entry.DisplayName -cne $expectedName) -or $entry.InstallLocation -ine $install -or
         $entry.DisplayVersion -cne $Package.version -or $entry.InstalledBuild -ne $Package.build -or
         $entry.UninstallString -ine ('"' + $uninstall + '"') -or
         (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ine $Package.app -or
         !(Test-Path -LiteralPath $uninstall -PathType Leaf) -or
         !(Test-Path -LiteralPath $shortcut -PathType Leaf)) {
         throw 'The managed app, version, and integration did not match the expected local fixture.'
+    }
+    foreach ($path in $shortcuts.Values) {
+        if ($path -ine $shortcut -and (Test-Path -LiteralPath $path)) { throw 'An obsolete preview shortcut remains.' }
     }
     $shell = New-Object -ComObject WScript.Shell
     try {
@@ -86,7 +96,7 @@ function Assert-Installed($Package) {
 }
 
 function Assert-Uninstalled {
-    foreach ($path in @($exe, $uninstall, $shortcut, $registration)) {
+    foreach ($path in (@($exe, $uninstall, $registration) + $shortcuts.Values)) {
         if (Test-Path -LiteralPath $path) { throw 'Uninstall left a managed program or integration entry.' }
     }
 }
@@ -122,7 +132,7 @@ if ($null -eq $old.schema -or $null -eq $new.schema -or $old.schema -gt $new.sch
     throw 'Use documented predecessor/current schemas and a staging-fault build of the exact current payload.'
 }
 if ((Test-Path -LiteralPath $install) -or (Test-Path -LiteralPath $registration) -or
-    (Test-Path -LiteralPath $shortcut) -or
+    (Test-Path -LiteralPath ([string[]]$shortcuts.Values)) -contains $true -or
     (Get-Process -Name threadline -ErrorAction SilentlyContinue)) {
     throw 'Uninstall the test fixture and close any existing application before this sequence.'
 }
@@ -176,7 +186,7 @@ try {
         }
         $watch = [Diagnostics.Stopwatch]::StartNew()
         while (((Test-Path -LiteralPath $registration) -or (Test-Path -LiteralPath $exe) -or
-                (Test-Path -LiteralPath $uninstall) -or (Test-Path -LiteralPath $shortcut)) -and
+                (Test-Path -LiteralPath $uninstall) -or (Test-Path -LiteralPath ([string[]]$shortcuts.Values)) -contains $true) -and
                 $watch.ElapsedMilliseconds -lt 15000) {
             Start-Sleep -Milliseconds 100
         }

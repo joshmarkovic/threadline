@@ -14,9 +14,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some("Release") => false,
         _ => return Err("Use Local or Release to inspect the fixed installed application.".into()),
     };
-    let (title, app_id, uuid, class) = if local {
+    let (folder, shortcut, app_id, uuid, class) = if local {
         (
             "Threadline Installer Test",
+            r"Threadline Preview\Threadline.lnk",
             "Threadline.InstallTest",
             "df3bb9a2-0794-44a6-b130-a35197093afe",
             GUID::from_u128(0xdf3bb9a2_0794_44a6_b130_a35197093afe),
@@ -24,6 +25,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         (
             "Threadline",
+            "Threadline.lnk",
             "Threadline.Desktop",
             "5a20cea8-a5d8-4b5e-9be3-4121ba0aa753",
             GUID::from_u128(0x5a20cea8_a5d8_4b5e_9be3_4121ba0aa753),
@@ -32,7 +34,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = PathBuf::from(
         std::env::var_os("LOCALAPPDATA").ok_or("Missing local application directory")?,
     );
-    let app = dir.join("Programs").join(title).join("threadline.exe");
+    let app = dir.join("Programs").join(folder).join("threadline.exe");
     let command = format!("\"{}\" --notification-com-server", app.display());
     println!("installed_target_exists={}", app.is_file());
     let server = format!(r"CLSID\{{{uuid}}}\LocalServer32");
@@ -62,7 +64,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     println!(
         "exact_rust_shortcut={}",
-        toast_registration::installed_link_matches(&app, app_id, class, &format!("{title}.lnk"))
+        toast_registration::installed_link_matches(&app, app_id, class, shortcut)
     );
     // This diagnostic neither registers an activation class nor publishes a notification.
     unsafe {

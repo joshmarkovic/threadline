@@ -52,6 +52,12 @@ function Get-SignedCenterRoot($Native) {
     return $null
 }
 
+function Get-CardTitleMatches($Titles, $Body, $Root, [int]$Owner) {
+    $card = Get-VerifiedCardWrapper $Body $Root $Owner
+    if ($null -eq $card) { return }
+    $Titles | Where-Object { $_.Current.AutomationId -ceq 'Title' -and (Test-WithinFixtureCard $_ $card $Owner) }
+}
+
 function Get-CenterFixtureHit($Root, $Native, $Stats) {
     $scope = [Windows.Automation.TreeScope]::Subtree
     $titles = $Root.FindAll($scope, (Get-FixtureCondition $fixtureTitle $Native.ProcessId))
@@ -60,6 +66,10 @@ function Get-CenterFixtureHit($Root, $Native, $Stats) {
     $Stats.title_matches = [Math]::Max($Stats.title_matches, $titles.Count)
     $Stats.body_matches = [Math]::Max($Stats.body_matches, $bodies.Count)
     $Stats.combined_matches = [Math]::Max($Stats.combined_matches, $combined.Count)
+    if ((Get-Variable fixtureAppDisplayName -ErrorAction SilentlyContinue) -and $fixtureTitle -ceq $fixtureAppDisplayName -and
+        $titles.Count -gt 1 -and $bodies.Count -eq 1) {
+        $titles = @(Get-CardTitleMatches $titles $bodies[0] $Root $Native.ProcessId)
+    }
     if ($titles.Count -gt 1 -or $bodies.Count -gt 1 -or $combined.Count -gt 1) { return $null }
     if (Test-FixturePair $titles.Count $bodies.Count) {
         $target = $titles[0]
@@ -79,7 +89,7 @@ function Get-CenterFixtureHit($Root, $Native, $Stats) {
         return $null
     }
     if ((Get-Variable fixtureSenderGuard -ErrorAction SilentlyContinue) -and
-        !(& $fixtureSenderGuard $card $Root $Native.ProcessId)) { return $null }
+        !(& $fixtureSenderGuard $card $Root $Native.ProcessId $target)) { return $null }
     if (!$card.Current.IsEnabled -or $card.Current.IsOffscreen) { return $null }
     $Stats.verified_card_reads++
     if ($Stats.card_structure.Count -eq 0) { $Stats.card_structure = @(Get-FixtureCardStructure $card $Native.ProcessId) }

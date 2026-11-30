@@ -11,7 +11,15 @@ ShowUninstDetails hide
 !include FileFunc.nsh
 
 !ifdef LOCAL_FIXTURE
-  !define Product "Threadline Installer Test"
+  !define InstallFolder "Threadline Installer Test"
+  !ifdef REGISTER_ACTIVITY
+    !define Product "Threadline"
+    !define Shortcut "Threadline Preview\Threadline.lnk"
+  !else
+    # Historical packaging fixtures do not contain the shortcut ownership helper.
+    !define Product "${InstallFolder}"
+    !define Shortcut "${Product}.lnk"
+  !endif
   !define NotificationChannel Local
   !define Registration "Software\Microsoft\Windows\CurrentVersion\Uninstall\Threadline.InstallTest"
   !define History "Software\Threadline.InstallTest"
@@ -26,6 +34,8 @@ ShowUninstDetails hide
     !error "Staging fault injection is available only for the local fixture."
   !endif
   !define Product "Threadline"
+  !define InstallFolder "${Product}"
+  !define Shortcut "${Product}.lnk"
   !define NotificationChannel Release
   !define Registration "Software\Microsoft\Windows\CurrentVersion\Uninstall\Threadline"
   !define History "Software\Threadline"
@@ -77,7 +87,7 @@ ShowUninstDetails hide
 
 Name "${Product} ${PACKAGE_VERSION}"
 OutFile "${INSTALLER_OUTPUT}"
-InstallDir "$LOCALAPPDATA\Programs\${Product}"
+InstallDir "$LOCALAPPDATA\Programs\${InstallFolder}"
 !ifndef APP_ICON
   !error "Supply the application icon."
 !endif
@@ -99,6 +109,7 @@ Var ResultCode
 Var PriorBuild
 Var PendingBuild
 Var PriorVersion
+Var PriorDisplayName
 Var PriorLocation
 Var PriorApp
 Var PriorUninstaller
@@ -170,7 +181,12 @@ Var RollbackFailed
   !insertmacro RefuseReparse "$INSTDIR\${Stage}\previous.exe"
   !insertmacro RefuseReparse "$INSTDIR\${Stage}\previous-uninstaller.exe"
   !insertmacro RefuseReparse "$INSTDIR\${Stage}\removing.exe"
-  !insertmacro RefuseReparse "$SMPROGRAMS\${Product}.lnk"
+  !insertmacro RefuseReparse "$SMPROGRAMS\${Shortcut}"
+  !ifdef LOCAL_FIXTURE & REGISTER_ACTIVITY
+    !insertmacro RefuseReparse "$SMPROGRAMS\Threadline Preview"
+    !insertmacro RefuseReparse "$SMPROGRAMS\Threadline Installer Test.lnk"
+    !insertmacro RefuseReparse "$SMPROGRAMS\Threadline Preview.lnk"
+  !endif
   ReadINIStr $1 "$INSTDIR\${Stage}\owner.ini" "Stage" "Identity"
   ${If} $1 != "${StageId}"
     IfFileExists "$INSTDIR\${Stage}\candidate.exe" foreign_stage 0
@@ -252,7 +268,7 @@ Function .onInit
   !endif
   SetShellVarContext current
   SetRegView 64
-  StrCpy $INSTDIR "$LOCALAPPDATA\Programs\${Product}"
+  StrCpy $INSTDIR "$LOCALAPPDATA\Programs\${InstallFolder}"
   !insertmacro LockInstaller
   !insertmacro CheckPaths
   ReadRegStr $PriorLocation HKCU "${Registration}" "InstallLocation"
@@ -267,7 +283,14 @@ Function .onInit
     IfFileExists "$INSTDIR\Uninstall.exe" 0 no_unregistered_uninstaller
       !insertmacro MessageAndStop 17 "An unregistered uninstaller already exists. Its files were preserved."
     no_unregistered_uninstaller:
-    IfFileExists "$SMPROGRAMS\${Product}.lnk" 0 no_unregistered_shortcut
+    !ifdef LOCAL_FIXTURE & REGISTER_ACTIVITY
+      IfFileExists "$SMPROGRAMS\Threadline Installer Test.lnk" unregistered_shortcut 0
+      IfFileExists "$SMPROGRAMS\Threadline Preview.lnk" unregistered_shortcut 0
+    !endif
+    IfFileExists "$SMPROGRAMS\${Shortcut}" 0 no_unregistered_shortcut
+    !ifdef LOCAL_FIXTURE & REGISTER_ACTIVITY
+      unregistered_shortcut:
+    !endif
       !insertmacro MessageAndStop 17 "A Start menu entry with this name already exists. Its files were preserved."
     no_unregistered_shortcut:
   ${EndIf}
@@ -276,6 +299,7 @@ Function .onInit
   ReadRegDWORD $PriorBuild HKCU "${Registration}" "InstalledBuild"
   ReadRegDWORD $PendingBuild HKCU "${Registration}" "PendingBuild"
   ReadRegStr $PriorVersion HKCU "${Registration}" "DisplayVersion"
+  ReadRegStr $PriorDisplayName HKCU "${Registration}" "DisplayName"
   ReadRegDWORD $0 HKCU "${History}" "HighestBuild"
   ${If} $0 != ""
   ${AndIf} ${PACKAGE_BUILD} < $0
@@ -363,7 +387,7 @@ Section "Install Threadline" SEC_INSTALL
   IfErrors commit_failure
   SetOutPath "$INSTDIR"
   !ifndef REGISTER_ACTIVITY
-    CreateShortCut "$SMPROGRAMS\${Product}.lnk" "$INSTDIR\threadline.exe"
+    CreateShortCut "$SMPROGRAMS\${Shortcut}" "$INSTDIR\threadline.exe"
     IfErrors commit_failure
   !endif
   System::Call 'kernel32::MoveFileExW(w "$INSTDIR\${Stage}\uninstaller.exe", w "$INSTDIR\Uninstall.exe", i 9) i.r0'
@@ -460,12 +484,17 @@ Function Rollback
   ClearErrors
   ${If} $PriorLocation == ""
     !ifndef REGISTER_ACTIVITY
-    IfFileExists "$SMPROGRAMS\${Product}.lnk" 0 +2
-      Delete "$SMPROGRAMS\${Product}.lnk"
+    IfFileExists "$SMPROGRAMS\${Shortcut}" 0 +2
+      Delete "$SMPROGRAMS\${Shortcut}"
     !endif
     DeleteRegKey HKCU "${Registration}"
   ${Else}
     WriteRegStr HKCU "${Registration}" "DisplayVersion" "$PriorVersion"
+    ${If} $PriorDisplayName == ""
+      DeleteRegValue HKCU "${Registration}" "DisplayName"
+    ${Else}
+      WriteRegStr HKCU "${Registration}" "DisplayName" "$PriorDisplayName"
+    ${EndIf}
     ${If} $PriorBuild == ""
       DeleteRegValue HKCU "${Registration}" "InstalledBuild"
     ${Else}
@@ -486,7 +515,7 @@ Function un.onInit
   SetShellVarContext current
   SetRegView 64
   ReadRegStr $0 HKCU "${Registration}" "InstallLocation"
-  ${If} $INSTDIR != "$LOCALAPPDATA\Programs\${Product}"
+  ${If} $INSTDIR != "$LOCALAPPDATA\Programs\${InstallFolder}"
   ${OrIf} $0 != $INSTDIR
     !insertmacro MessageAndStop 17 "The uninstaller does not match the registered per-user installation. No files were removed."
   ${EndIf}
@@ -514,7 +543,7 @@ Section "Uninstall"
     !insertmacro NotificationRegistration Remove uninstall_restore
   !else
   ClearErrors
-  Delete "$SMPROGRAMS\${Product}.lnk"
+  Delete "$SMPROGRAMS\${Shortcut}"
   IfErrors uninstall_restore
   !endif
   ClearErrors
@@ -541,7 +570,7 @@ Section "Uninstall"
   !ifdef REGISTER_ACTIVITY
     !insertmacro NotificationRegistration Restore uninstall_restoration_failure
   !else
-    CreateShortCut "$SMPROGRAMS\${Product}.lnk" "$INSTDIR\threadline.exe"
+    CreateShortCut "$SMPROGRAMS\${Shortcut}" "$INSTDIR\threadline.exe"
   !endif
   uninstall_failure:
   !insertmacro ReportRegistrationFailure

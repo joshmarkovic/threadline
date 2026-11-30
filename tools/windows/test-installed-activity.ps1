@@ -33,19 +33,21 @@ if ($watchedBranch) { $marker = 'threadline-s11-watched-branch-v1' }
 if ($groupedReview) { $marker = 'threadline-s11-grouped-review-v1' }
 $fixtureTitle = 'Threadline'
 $fixtureBody = if ($groupedReview) { '2 new activity updates' } elseif ($watchedBranch) { '3 new activity updates' } else { '37 new activity updates' }
-$fixtureAppDisplayName = 'Threadline Installer Test'
+$fixtureAppDisplayName = 'Threadline'
 $fixtureActionLabel = 'Open'
 $fixtureSenderGuard = {
-    param($Card, $Root, [int]$Owner)
+    param($Card, $Root, [int]$Owner, $Title)
+    $titleId = Get-ElementIdentity $Title
     $node = $Card
     for ($depth = 0; $depth -lt 5 -and $null -ne $node; $depth++) {
         if ($node.Current.ProcessId -ne $Owner -or (Get-ElementIdentity $node) -ceq (Get-ElementIdentity $Root)) { break }
         $name = $node.Current.Name
-        if ($name -ceq $fixtureAppDisplayName -or
-            $name.StartsWith(($fixtureAppDisplayName + ', ')) -or
+        if (($name -ceq $fixtureAppDisplayName -and (Get-ElementIdentity $node) -cne $titleId) -or
+            $name.StartsWith(($fixtureAppDisplayName + ', ' + $fixtureTitle)) -or
             $name.StartsWith(('Notification from ' + $fixtureAppDisplayName + ': '))) { return $true }
-        $sender = $node.FindAll([Windows.Automation.TreeScope]::Children, (Get-FixtureCondition $fixtureAppDisplayName $Owner))
-        if ($sender.Count -eq 1) { return $true }
+        $names = $node.FindAll([Windows.Automation.TreeScope]::Children, (Get-FixtureCondition $fixtureAppDisplayName $Owner))
+        $senders = @($names | Where-Object { $_.Current.AutomationId -cne 'Title' -and (Get-ElementIdentity $_) -cne $titleId })
+        if ($senders.Count -eq 1) { return $true }
         $node = $rawView.GetParent($node)
     }
     return $false
@@ -151,7 +153,7 @@ function Test-CallbackResult($State) {
 try {
     if (![Environment]::Is64BitProcess -or !$([Environment]::UserInteractive)) { Stop-Blocked 'An interactive 64-bit Windows session is required.' }
     $registration = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Threadline.InstallTest'
-    $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'Threadline Installer Test.lnk'
+    $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'Threadline Preview\Threadline.lnk'
     $localServer = Get-Item -LiteralPath ("HKCU:\Software\Classes\CLSID\$clsid\LocalServer32")
     if ($CallbackProbe) {
         $mergedServer = Get-Item -LiteralPath ("Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\LocalServer32")
