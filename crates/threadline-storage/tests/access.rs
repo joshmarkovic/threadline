@@ -294,9 +294,24 @@ fn account_scope_renewal_deselection_and_signout_hold_the_original_outbox() {
         store.dispatch_hold(alice, &operation).unwrap().as_deref(),
         Some("repository_unselected")
     );
+    assert_eq!(
+        store.selected_github_repository(alice, repository).unwrap(),
+        None
+    );
     store
         .select_github_repository(alice, repository, true)
         .unwrap();
+    let selected = store
+        .selected_github_repository(alice, repository)
+        .unwrap()
+        .unwrap();
+    assert_eq!(selected.provider_id, remote.provider_id);
+    assert_eq!(selected.owner, remote.owner);
+    assert_eq!(selected.name, remote.name);
+    assert_eq!(
+        store.selected_github_repository(bob, repository).unwrap(),
+        None
+    );
     assert_eq!(
         store
             .credential_for_bound_operation(alice, &operation)
@@ -314,6 +329,10 @@ fn account_scope_renewal_deselection_and_signout_hold_the_original_outbox() {
     assert_eq!(row.cached_items, 1);
     assert!(row.selected);
     assert_eq!(row.access, AccessState::NotFoundOrDenied);
+    assert_eq!(
+        store.selected_github_repository(alice, repository).unwrap(),
+        None
+    );
     assert!(
         store
             .credential_for_bound_operation(alice, &operation)
@@ -619,6 +638,18 @@ fn discovery_cannot_wake_a_second_repository_under_a_narrower_replacement_token(
     assert!(original.selected);
     assert!(!original.verified_current);
     assert_eq!(original.last_success_at_ms, Some(100));
+    assert_eq!(
+        store
+            .selected_github_repository(account, secondary)
+            .unwrap(),
+        None
+    );
+    assert!(
+        store
+            .selected_github_repository(account, primary)
+            .unwrap()
+            .is_some()
+    );
     assert!(
         store
             .credential_for_bound_operation(account, &operation)

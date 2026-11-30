@@ -714,9 +714,7 @@ impl ReaderService {
         }
         let repo = self
             .store
-            .github_repository_views(account)?
-            .into_iter()
-            .find(|entry| entry.id == repository && entry.selected && entry.verified_current)
+            .selected_github_repository(account, repository)?
             .ok_or(ReaderError::ScopeChanged)?;
         let profile = self
             .store

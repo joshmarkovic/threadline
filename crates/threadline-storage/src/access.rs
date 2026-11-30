@@ -75,6 +75,13 @@ pub struct RepositoryView {
     pub cached_text_bytes: i64,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RepositoryIdentity {
+    pub provider_id: NonZeroU64,
+    pub owner: String,
+    pub name: String,
+}
+
 pub struct RepositoryObservation<'a> {
     pub provider_id: NonZeroU64,
     pub owner: &'a str,
@@ -546,6 +553,33 @@ impl Store {
             )?;
             if updated!=1 { return Err(Error::NotFound); }
             Ok(())
+        })
+    }
+
+    /// Look up a selected repository verified with its owner's current credential.
+    pub fn selected_github_repository(
+        &self,
+        account: AccountId,
+        repository: RepositoryId,
+    ) -> Result<Option<RepositoryIdentity>> {
+        self.read(|db| {
+            let mut query = db.prepare_cached(
+                "SELECT r.provider_repository_id, r.owner, r.name
+                 FROM repositories r
+                 JOIN github_repository_access p ON p.repository_id = r.id AND p.account_id = r.account_id
+                 JOIN github_access_profiles profile ON profile.account_id = p.account_id AND profile.owner_scope = p.owner_scope
+                 WHERE r.account_id = ?1 AND r.id = ?2 AND p.selected = 1
+                   AND p.verified_generation IS profile.credential_generation",
+            )?;
+            Ok(query
+                .query_row(params![account, repository], |row| {
+                    Ok(RepositoryIdentity {
+                        provider_id: decode_id(row, 0)?,
+                        owner: row.get(1)?,
+                        name: row.get(2)?,
+                    })
+                })
+                .optional()?)
         })
     }
 
