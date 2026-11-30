@@ -1,4 +1,5 @@
 function Open-CachedCommentResult([IntPtr]$Window, $Target, [string]$Kind) {
+    Open-FixtureResults $Window
     $bullet = ' ' + [char]0x00b7 + ' '
     $label = "$Kind fixture/relay #$($Target.number)$bullet$($Target.title)"
     Wait-For "the unique cached $Kind search result" {
@@ -27,6 +28,7 @@ function Open-CachedCommentResult([IntPtr]$Window, $Target, [string]$Kind) {
 }
 
 function Invoke-CachedCommentUrl([IntPtr]$Window, [string]$Url) {
+    Open-FixtureResults $Window
     $name = 'GitHub issue or pull request URL'
     Wait-For 'the owned workspace URL editor' {
         Set-OwnedFixtureEditValue $Window 'reader-url' $name $Url

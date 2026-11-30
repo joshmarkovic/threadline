@@ -20,7 +20,7 @@ pub(super) struct PullRequestList {
     loading: bool,
     pending: bool,
     failed: bool,
-    selection: u64,
+    pub(super) selection: u64,
     cursor: Option<usize>,
     scroll: UniformListScrollHandle,
 }
@@ -99,8 +99,8 @@ fn group_heading(group: PullInboxGroup, palette: Palette) -> (&'static str, gpui
 
 impl ReaderWorkspace {
     pub(super) fn show_pull_requests(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.end_inbox_detail();
         self.surface = Surface::PullRequests;
-        self.reading_from_inbox = false;
         self.initial_browse = None;
         self.layout_options_open = false;
         self.refresh_pull_requests(window, cx);
@@ -152,8 +152,7 @@ impl ReaderWorkspace {
             return;
         };
         self.pull_requests.cursor = Some(index);
-        self.reading_from_inbox = true;
-        self.open(item, None, OpenTab::CurrentPane, window, cx);
+        self.open(item, None, OpenTab::Inbox, window, cx);
         self.focus_active(window);
     }
 
@@ -207,6 +206,7 @@ impl ReaderWorkspace {
         let cursor = state.cursor;
         let mut content = div()
             .id("reader-pull-inbox")
+            .accessibility_id("reader-pull-inbox")
             .role(Role::Group)
             .aria_label(
                 "Pull requests. Use the arrow keys to select a pull request and Enter to open it.",

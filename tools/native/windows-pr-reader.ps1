@@ -10,6 +10,14 @@ function Click-PrContext([IntPtr]$Window, [int]$Pane) {
     $state = Read-Observation
     if ($null -ne $state.bounds.PSObject.Properties["pr-$Pane-show-context"]) {
         Click-AccountControl $Window "pr-$Pane-show-context"
+    } elseif (Find-OwnedFixtureControl $Window "pr-$Pane-context-collapse" 'Show context') {
+        Click-AccountControl $Window "pr-$Pane-context-collapse" -ExpectedName 'Show context'
+    }
+}
+
+function Open-FixturePrActions([IntPtr]$Window, [string]$Control) {
+    if (!(Find-OwnedFixtureControl $Window $Control -AllowDisabled)) {
+        Click-AccountControl $Window 'pr-0-actions' -ExpectedName 'Details & actions'
     }
 }
 
@@ -21,6 +29,7 @@ function Find-FixturePrChoice([object[]]$Choices, [string]$ExpectedName) {
 }
 
 function Activate-FixturePr([IntPtr]$Window, [string]$Prefix, [int]$Number, [string]$Title, [switch]$Result) {
+    if ($Result) { Open-FixtureResults $Window }
     $separator = if ($Result) { ' ' + [char]0x00b7 + ' ' } else { ' ' }
     $expectedName = "Pull request fixture-org/private #$Number$separator$Title"
     Wait-For "activation of fixture PR #$Number ($Prefix)" {
@@ -81,7 +90,7 @@ function Invoke-PrMergeStateProof([IntPtr]$Window, [string]$Profile) {
     $updated = 'First fixture pull request after issue refresh'
     $other = 'Second fixture pull request'
     $dot = ' ' + [char]0x00b7 + ' '
-    $mergedLabel = 'Merged' + $dot + 'Ready for review' + $dot + 'fixture-author' + $dot + 'topic ' + [char]0x2192 + ' main'
+    $mergedLabel = 'Merged' + $dot + '@fixture-author' + $dot + 'topic ' + [char]0x2192 + ' main'
     $unknownLabel = 'Closed' + $dot + 'merge state unknown'
 
     Activate-FixturePr $Window 'reader-result-' 42 $title -Result
@@ -96,7 +105,7 @@ function Invoke-PrMergeStateProof([IntPtr]$Window, [string]$Profile) {
     Confirm-FixturePrMergeLabel $Window $mergedLabel
     Add-Evidence 'Read the authoritative merged pull request identity' ([ordered]@{ item = $first; number = 42; issue_id = 442; pull_request_id = 762; revision = $revision; label = $mergedLabel })
 
-    Click-AccountControl $Window 'reader-browse'
+    Click-AccountControl $Window 'reader-repository-1'
     Click-AccountControl $Window 'reader-fetch-repository'
     Activate-FixturePr $Window 'reader-result-' 42 $updated -Result
     $null = Wait-PrReader 'the newer issue-shaped response retained the original confirmed merge' {
@@ -324,6 +333,7 @@ function Invoke-SharedPrPanesProof([IntPtr]$Window) {
     $null = Wait-Reader 'the duplicate added a second pane to the layout' {
         param($reader) $reader.pane_count -eq 2 -and ($reader.tab_counts -join ',') -ceq '1,1'
     }
+    Click-AccountControl $Window 'reader-maximize-pane' -ExpectedName 'Maximize pane'
     $null = Wait-PrReader 'the maximized duplicate is focused with the original review in its other pane' {
         param($pr, $reader)
         $reader.focused_pane -eq 1 -and $reader.active_item -eq $item -and $pr.head -ceq $head -and

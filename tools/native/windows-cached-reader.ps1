@@ -6,6 +6,20 @@ function Wait-Reader([string]$Description, [scriptblock]$ReaderCheck, [int]$Poll
     } $PollInterval $Timeout
 }
 
+function Open-FixtureResults([IntPtr]$Window) {
+    $state = Wait-State 'the current reader navigation controls' { param($snapshot) $null -ne $snapshot.bounds }
+    if ($null -ne $state.bounds.PSObject.Properties['reader-back-to-results']) {
+        Click-AccountControl $Window 'reader-back-to-results'
+    } elseif ($null -eq $state.bounds.PSObject.Properties['reader-search']) {
+        Click-AccountControl $Window 'reader-browse'
+    }
+}
+
+function Open-FixtureSavedItems([IntPtr]$Window) {
+    Click-AccountControl $Window 'reader-resume'
+    $null = Wait-AccountControl 'reader-close-tab'
+}
+
 function Initialize-ReaderProfile([string]$Profile, [string]$Scale) {
     $path = Join-Path $script:ReportDir 'reader-fixture.json'
     $seeder = Start-Threadline $Profile $path -SeedReader $Scale
@@ -68,6 +82,10 @@ function Restart-Reader([string]$Profile, [hashtable]$Startup, [switch]$SeedQuie
     if ($RecoveryStage -and ($ReaderProof -cne 'CursorRecovery' -or $FixturePhaseAfterQuit -cne 'recover-offline')) {
         throw 'The recovery fault may change only while the isolated reader is stopped and offline.'
     }
+    $beforeQuit = Wait-Reader 'the current saved tab counts before quitting' {
+        param($reader) $null -ne $reader.tab_counts
+    }
+    $resume = @($beforeQuit.cached_reader.tab_counts | Where-Object { $_ -gt 0 }).Count -gt 0
     Stop-ThroughUi
     if ($FixturePhaseAfterQuit) { Set-AccessPhase $FixturePhaseAfterQuit }
     $script:app.Dispose()
@@ -114,6 +132,7 @@ function Restart-Reader([string]$Profile, [hashtable]$Startup, [switch]$SeedQuie
     if ($Startup) { $launchReturned = [Diagnostics.Stopwatch]::GetTimestamp() }
     $script:report.restarted_pid = $script:app.Id
     $window = Get-ReadyWindow
+    if ($resume -or $Startup) { Open-FixtureSavedItems $window }
     if ($Startup) {
         $ready = Wait-LargeWorkspaceReady $window
         $Startup.warm_start_ms = $startupClock.Elapsed.TotalMilliseconds
@@ -475,6 +494,7 @@ function Measure-ReaderPerformance([IntPtr]$Window, $Samples, $Attribution, [swi
     $feedPage = 1
     for ($sample = 0; $sample -lt 20; $sample++) {
         # These numbers identify distinct cached issues outside the twenty restored tabs.
+        Click-AccountControl $Window 'reader-browse'
         $targetItem = Set-ReaderPerformanceQuery $Window $sample -Physical:$Physical
         if ($Concurrent) { Wait-ConcurrentFeed $feedPage }
         if ($Physical) {
@@ -602,7 +622,7 @@ function Invoke-ConcurrentReaderPerformance([IntPtr]$Window) {
         param($sync) !$sync.controls.work_offline -and $sync.controls.pause_queued_actions -and !$sync.controls.pause_background
     }
     Open-FixtureHome $Window
-    Click-AccountControl $Window 'reader-browse'
+    Open-FixtureSavedItems $Window
     Invoke-ReaderPerformance $Window -Concurrent
 }
 
@@ -674,6 +694,7 @@ function Invoke-LargeWorkspaceProof([IntPtr]$Window, [string]$Profile, [double]$
     $script:app.Refresh()
     $startup = @{ warm_start_ms = $null }
     $runtime = [ordered]@{
+        startup_journey = 'Launch the ordinary PR inbox, choose Open items, then paint both saved panes.'
         initial_offline_start_ms = $InitialStartupMs
         initial_offline_start_timing = $InitialStartupTiming
         initial_offline_peak_working_set_bytes = $script:app.PeakWorkingSet64

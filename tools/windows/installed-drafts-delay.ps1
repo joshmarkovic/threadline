@@ -109,6 +109,7 @@ function Invoke-InstalledDraftDelay {
         try {
             $proxy.Start()
             $child = Start-InstalledDraft $proxy
+            Open-InstalledSavedItems $child 'reader-tab-0-0'
             if (!$online) {
                 $result.offline_pid = $child.Id
                 foreach ($id in @('reader-tab-0-0','reader-tab-1-0')) {

@@ -33,6 +33,7 @@ impl ReaderWorkspace {
                 {
                     return;
                 }
+                this.remember_workspace();
                 this.surface = Surface::NotificationSettings;
                 this.load_activity(Some(repository), None, window, cx);
                 this.activity.mute_preview = Some(MutePreview {

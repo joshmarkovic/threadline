@@ -228,7 +228,7 @@ pub struct PrTabView {
     pub issue_scroll: u32,
     pub code_scroll: u32,
     pub section: PrSection,
-    pub context_collapsed: bool,
+    pub context_open: bool,
     pub narrow_surface: NarrowSurface,
     pub context_anchor: Option<String>,
     pub code_anchor: Option<ReviewAnchor>,

@@ -53,7 +53,7 @@ impl ReaderWorkspace {
         let toggle = control(
             id.clone(),
             if editor.collapsed {
-                "Show review editor"
+                "Resume review draft"
             } else {
                 "Collapse review editor"
             },

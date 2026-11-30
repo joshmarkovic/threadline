@@ -522,6 +522,9 @@ impl Workspace {
         if let Some(reader) = self.reader.as_ref() {
             reader.update(cx, |reader, cx| {
                 reader.set_workspace_visible(!open);
+                if !open {
+                    reader.refresh_visible_tab_cache(window, cx);
+                }
                 cx.notify();
             });
         }

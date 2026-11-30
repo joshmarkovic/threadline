@@ -321,6 +321,7 @@ impl ReaderWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.remember_workspace();
         self.surface = if preferences {
             Surface::NotificationSettings
         } else {
@@ -461,7 +462,7 @@ impl ReaderWorkspace {
             .child(
                 control("activity-back", "Back to workspace").on_click(cx.listener(
                     |this, _, window, cx| {
-                        this.browse(false, window, cx);
+                        this.show_destination(this.workspace_return, window, cx);
                     },
                 )),
             )

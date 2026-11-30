@@ -530,9 +530,27 @@ if (!$refused -or $script:fixtureWrites -ne 20) { throw 'The benchmark wrote an 
 
 Write-Output 'Native observation predicate checks passed.'
 
+& {
+    function Read-Observation { [pscustomobject]@{ bounds = $bounds } }
+    function Click-AccountControl($Window, $Id) {
+        if ($Window -ne 123) { throw 'Unexpected navigation window.' }
+        $clicks.Add($Id)
+    }
+    $clicks = [Collections.Generic.List[string]]::new()
+    $bounds = [pscustomobject]@{ 'reader-back-to-results' = @(1, 2, 20, 10) }
+    Open-FixtureResults 123
+    $bounds = [pscustomobject]@{ 'reader-search' = @(1, 2, 20, 10) }
+    Open-FixtureResults 123
+    $bounds = [pscustomobject]@{ 'reader-back-to-pulls' = @(1, 2, 20, 10) }
+    Open-FixtureResults 123
+    if (($clicks -join ',') -cne 'reader-back-to-results,reader-browse') {
+        throw 'The fixture must retain scoped results, leave an existing list alone and open Browse from another surface.'
+    }
+}
 
 $script:observations.Clear()
 $script:observations.Enqueue([pscustomobject]@{ bounds = [pscustomobject]@{
+    'reader-search' = @(1, 1, 20, 10)
     'reader-result-0' = @(1, 2, 20, 10)
     'reader-result-1' = @(1, 13, 20, 10)
 } })
@@ -665,7 +683,14 @@ function Open-SyncSettings { param($Window) }
 function Open-FixtureHome { param($Window) }
 function Wait-Sync { param($Description, $Check) }
 function Set-AccessPhase { param($Phase) }
-function Click-AccountControl { param($Window, $Id) }
+$script:resumed = $false
+function Click-AccountControl($Window, $Id) {
+    if ($Window -eq 123 -and $Id -ceq 'reader-resume') { $script:resumed = $true }
+}
+function Read-Observation {
+    if (!$script:resumed) { throw 'The benchmark must open saved items before waiting for its panes.' }
+    [pscustomobject]@{ bounds = [pscustomobject]@{ 'reader-close-tab' = @(1, 2, 20, 10) } }
+}
 function Stop-ThroughUi {}
 function Measure-ReaderPerformance([IntPtr]$Window, $Samples, $Attribution, [switch]$Physical, [switch]$Concurrent) {
     if ($Window -ne 123 -or !$Concurrent -or $Physical) { throw 'The native benchmark lost its concurrent mode.' }

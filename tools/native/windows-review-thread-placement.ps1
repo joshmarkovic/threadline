@@ -34,7 +34,6 @@ function Invoke-ReviewThreadPlacementProof([IntPtr]$Window) {
     Click-AccountControl $Window 'reader-fetch-repository'
     $first = Open-FixturePr $Window 0 42 'First fixture pull request' ('b' * 40) 'src/first.rs'
     $item = $first.cached_reader.active_item
-    Click-AccountControl $Window 'reader-maximize-pane'
     Click-AccountControl $Window 'pr-0-conversation'
     Click-AccountControl $Window 'pr-0-threads-fetch'
     $null = Wait-PrReader 'all four fixture review threads are downloaded' {

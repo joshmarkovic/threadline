@@ -215,6 +215,209 @@ fn assert_line(
     });
 }
 
+#[test]
+fn file_list_pages_by_path_and_reuses_an_unchanged_prepared_diff() {
+    let setup = ReaderHarness::seeded();
+    let stamp = 1_900_000_000_000;
+    let revision = cache_revision(&setup, 'b', "cached", stamp);
+    let first = setup.store.pr_file_summaries(&revision, None, 1).unwrap();
+    assert_eq!(first.rows[0].0, FIRST);
+    let rest = setup
+        .store
+        .pr_file_summaries(&revision, first.next.as_deref(), 3)
+        .unwrap();
+    assert_eq!(
+        rest.rows
+            .iter()
+            .map(|(path, _)| path.as_str())
+            .collect::<Vec<_>>(),
+        [LARGE, SECOND]
+    );
+    assert!(rest.next.is_none());
+    assert!(
+        setup
+            .store
+            .pr_file_summaries(&revision, Some("absent"), 1)
+            .is_err()
+    );
+
+    let read = |previous| {
+        pr::FilePage::read(&setup.store, &revision, Some(LARGE), None, previous)
+            .unwrap()
+            .selected
+            .unwrap()
+    };
+    let old = read(None);
+    let refreshed = read(Some(Arc::clone(&old)));
+    assert!(Arc::ptr_eq(&old, &refreshed));
+    cache_revision(&setup, 'b', "corrected", stamp + 1);
+    assert!(!Arc::ptr_eq(&old, &read(Some(Arc::clone(&old)))));
+}
+
+#[gpui_kit::test]
+fn cache_clear_discards_a_files_read_that_finishes_after_eviction(cx: &mut TestAppContext) {
+    let setup = ReaderHarness::seeded();
+    let revision = cache_revision(&setup, 'b', "evicted_patch", 1_900_000_000_000);
+    let tab = Tab {
+        id: "evicted".into(),
+        item: setup.fixture.reviewed_pr,
+        view: TabView {
+            pr_reader: Some(PrTabView {
+                section: PrSection::Files,
+                selected_path: Some(LARGE.into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    };
+    setup.one_pane(&tab);
+    let (window, reader) = setup.open(cx);
+    let request = cx.update(|cx| reader.update(cx, |reader, _| reader.prepare_tab_read(&tab)));
+    let old = ItemData::read(&setup.store, setup.fixture.account, None, &tab, None).unwrap();
+    assert!(
+        old.pr
+            .as_ref()
+            .unwrap()
+            .files
+            .as_ref()
+            .unwrap()
+            .selected
+            .is_some()
+    );
+    click(cx, window, "reader-storage");
+    click(cx, window, "reader-clear-cache");
+    until(cx, |cx| cx.read(|cx| reader.read(cx).tab_views.is_empty()));
+    assert!(
+        setup
+            .store
+            .pr_file_with_source_lines(&revision, LARGE)
+            .unwrap()
+            .is_none()
+    );
+    cx.update_window(window, |_, window, cx| {
+        reader.update(cx, |reader, cx| {
+            reader.apply_tab_read(&tab, request, Ok(old), window, cx);
+            assert!(reader.tab_views.is_empty());
+            reader.resume_reading(window, cx);
+        });
+    })
+    .unwrap();
+    until(cx, |cx| {
+        cx.read(|cx| reader.read(cx).tab_views.contains_key(&tab.id))
+    });
+    cx.read(|cx| {
+        assert!(
+            reader
+                .read(cx)
+                .current_pr(&tab.id)
+                .and_then(|pr| pr.data.files.as_ref())
+                .and_then(|files| files.selected.as_ref())
+                .is_none()
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn resizing_reads_only_the_newly_visible_panes(cx: &mut TestAppContext) {
+    let setup = ReaderHarness::seeded();
+    let account = setup.fixture.account;
+    let pane = |id: &str| Pane {
+        active: Some(0),
+        tabs: vec![Tab {
+            id: id.into(),
+            item: setup.fixture.reviewed_pr,
+            view: TabView::default(),
+        }],
+    };
+    setup
+        .store
+        .save_reader_layout(
+            account,
+            &Workspace {
+                focused_pane: 0,
+                proportions: vec![0.5, 0.5],
+                panes: vec![pane("first"), pane("second")],
+            },
+            None,
+        )
+        .unwrap();
+    let narrow = size(px(840.), px(720.));
+    let wide = size(px(1800.), px(720.));
+    let (window, reader) = setup.open_home(cx, narrow);
+    cx.read(|cx| assert_eq!(reader.read(cx).tab_generation, 0));
+    click(cx, window, "reader-resume");
+    until(cx, |cx| {
+        cx.read(|cx| reader.read(cx).tab_views.contains_key("first"))
+    });
+    cx.read(|cx| assert_eq!(reader.read(cx).tab_generation, 1));
+    cx.simulate_window_resize(window, wide);
+    until(cx, |cx| {
+        cx.read(|cx| reader.read(cx).tab_views.contains_key("second"))
+    });
+    cx.simulate_window_resize(window, narrow);
+    cx.update_window(window, |_, window, cx| {
+        reader.update(cx, |reader, cx| {
+            assert_eq!(reader.tab_generation, 2);
+            reader.update_sync(
+                crate::sync_worker::SyncUpdate {
+                    account: Some(account),
+                    status: None,
+                    connection: threadline_core::connectivity::ConnectivityObserver::new(1)
+                        .snapshot(Duration::ZERO),
+                    cache_generation: 1,
+                    history_generation: 0,
+                    eligible_outbox: 0,
+                },
+                window,
+                cx,
+            );
+            assert_eq!(reader.tab_generation, 3);
+            assert!(reader.stale_tabs.contains("second"));
+        })
+    })
+    .unwrap();
+    cx.simulate_window_resize(window, wide);
+    until(cx, |cx| {
+        cx.read(|cx| reader.read(cx).tab_generation == 4 && reader.read(cx).pending_tabs.is_empty())
+    });
+}
+
+#[gpui_kit::test]
+fn sync_defers_hidden_conversation_reads_until_the_reader_is_visible(cx: &mut TestAppContext) {
+    let setup = ReaderHarness::seeded();
+    let (window, reader) = setup.open(cx);
+    until(cx, |cx| {
+        cx.read(|cx| reader.read(cx).pending_tabs.is_empty())
+    });
+    let account = setup.fixture.account;
+    cx.update_window(window, |_, window, cx| {
+        reader.update(cx, |reader, cx| {
+            reader.show_pull_requests(window, cx);
+            let tab = reader.active_tab().unwrap().id.clone();
+            let before = reader.tab_generation;
+            reader.update_sync(
+                crate::sync_worker::SyncUpdate {
+                    account: Some(account),
+                    status: None,
+                    connection: threadline_core::connectivity::ConnectivityObserver::new(1)
+                        .snapshot(Duration::ZERO),
+                    cache_generation: 1,
+                    history_generation: 0,
+                    eligible_outbox: 0,
+                },
+                window,
+                cx,
+            );
+            assert_eq!(reader.tab_generation, before);
+            assert!(reader.stale_tabs.contains(&tab));
+            reader.resume_reading(window, cx);
+            assert!(reader.tab_generation > before);
+            assert!(!reader.stale_tabs.contains(&tab));
+        })
+    })
+    .unwrap();
+}
+
 #[gpui_kit::test]
 fn diff_background_parse_and_highlighting_leave_native_file_navigation_usable(
     cx: &mut TestAppContext,

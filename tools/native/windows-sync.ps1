@@ -106,12 +106,13 @@ function Invoke-RateLimitedCacheProof([IntPtr]$Window) {
     Set-AccessPhase 'sync-rate-floor'
     Click-AccountControl $Window 'sync-check-now'
     Open-FixtureHome $Window
-    Click-AccountControl $Window 'reader-browse'
+    Click-AccountControl $Window 'reader-resume'
     Click-AccountControl $Window 'reader-close-tab'
     $null = Wait-Reader 'the original issue tab is closed before searching the local cache' {
         param($reader) $null -eq $reader.active_item -and $reader.tab_counts[0] -eq 0
     }
     $query = 'Existing issue for offline edits'
+    Click-AccountControl $Window 'reader-browse'
     Wait-For 'the owned search field for already downloaded content' {
         Set-OwnedFixtureEditValue $Window 'reader-search' 'Search downloaded content' $query
     }
@@ -129,7 +130,6 @@ function Invoke-RateLimitedCacheProof([IntPtr]$Window) {
     $null = Wait-Reader 'reopen the same cached issue without network or offline mode' {
         param($reader) $reader.active_item -eq $item -and $reader.cached_content_ready -and !$reader.offline
     }
-    Click-AccountControl $Window 'reader-maximize-pane'
     Click-AccountControl $Window 'reader-fetch-comments-0'
     $null = Wait-Reader 'the explicit fetch is held while existing content stays available' {
         param($reader)

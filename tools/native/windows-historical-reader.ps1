@@ -1,4 +1,5 @@
 function Invoke-HistoricalLocalSearch([IntPtr]$Window, [string]$Query) {
+    Open-FixtureResults $Window
     $id = 'reader-search'
     $name = 'Search downloaded content'
     Wait-For 'the owned downloaded-content search editor' {

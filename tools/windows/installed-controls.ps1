@@ -29,6 +29,20 @@ function Open-InstalledSyncSettings([Diagnostics.Process]$Process) {
     Wait-InstalledDraft $Process 'the Synchronization settings' { Invoke-OwnedId $Process 'settings-synchronization' 'Synchronization' }
 }
 
+function Open-InstalledSavedItems([Diagnostics.Process]$Process, [string]$ExpectedControl) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $invoked = $false
+    while (!$Process.HasExited -and $timer.Elapsed.TotalSeconds -lt 15) {
+        $root = Get-OwnedWindow $Process
+        if (Find-OwnedId $root $Process.Id $ExpectedControl) { return }
+        if (!$invoked -and (Find-OwnedId $root $Process.Id 'reader-resume')) {
+            $invoked = Invoke-OwnedId $Process 'reader-resume'
+        }
+        Start-Sleep -Milliseconds 80
+    }
+    throw "Timed out opening the saved workspace control $ExpectedControl."
+}
+
 function Invoke-OwnedId([Diagnostics.Process]$Process, [string]$Id, [string]$Name) {
     $root = Get-OwnedWindow $Process
     $control = Find-OwnedId $root $Process.Id $Id

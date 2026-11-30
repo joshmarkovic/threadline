@@ -125,7 +125,7 @@ impl ReaderWorkspace {
             subscriptions.publish(None);
             return;
         };
-        let visible = self.workspace_visible && self.surface == Surface::Browse;
+        let visible = self.workspace_visible && self.surface == Surface::Reading;
         let mut targets = Vec::new();
         let due_ms = now_ms();
         if visible {
@@ -136,6 +136,13 @@ impl ReaderWorkspace {
                 let Some(tab) = pane.active.and_then(|index| pane.tabs.get(index)) else {
                     continue;
                 };
+                if self
+                    .inbox_detail
+                    .as_ref()
+                    .is_some_and(|(id, _)| *id != tab.id)
+                {
+                    continue;
+                }
                 let Some(view) = self.tab_views.get(&tab.id) else {
                     continue;
                 };
@@ -152,7 +159,10 @@ impl ReaderWorkspace {
                     });
                 }
                 if let Some(pr) = view.pr.as_ref() {
-                    let section = super::pr::tab_settings(tab).section;
+                    let section = self
+                        .inbox_detail
+                        .as_ref()
+                        .map_or_else(|| Self::saved_pr_section(tab), |(_, section)| *section);
                     for family in super::pr::section_resources(section) {
                         targets.push(VisibleRead {
                             subscriber: format!("pane-{pane_index}-{}", family.name()),

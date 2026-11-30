@@ -244,12 +244,14 @@ impl ReaderWorkspace {
     pub(super) fn refresh_sidebar_counts(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(account) = self.account else { return };
         let scope = self.scope;
+        let selection = self.pull_requests.selection;
         self.launch(
             window,
             cx,
             move |store| store.sidebar_counts(account, scope),
             move |this, result, _, _| {
                 if this.scope == scope
+                    && this.pull_requests.selection == selection
                     && let Ok(counts) = result
                 {
                     this.counts = Some(counts);

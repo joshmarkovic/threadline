@@ -49,6 +49,7 @@ function Invoke-InstalledDraftSignOut([long]$Account, [long]$PreviousGeneration)
         foreach ($restart in @($false, $true)) {
             $child = Start-InstalledDraft $guard
             try {
+                Open-InstalledSavedItems $child 'reader-tab-0-0'
                 if (!$restart) { $result.sign_out_pid = $child.Id } else { $result.restart_pid = $child.Id }
                 if ($result.restart_pid -eq $result.sign_out_pid) { throw 'Expected a distinct installed restart process.' }
                 $panes = Wait-InstalledDraft $child 'the original active issue and review panes' { Read-InstalledDraftPanes $child } -ReturnValue

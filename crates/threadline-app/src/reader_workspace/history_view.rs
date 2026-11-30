@@ -600,6 +600,7 @@ impl ReaderWorkspace {
     }
 
     pub(super) fn show_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.remember_workspace();
         self.surface = Surface::History;
         if self.history.monitoring_input.is_none() {
             self.history.monitoring_input = Some(cx.new(|cx| InputState::new(window, cx)));
@@ -866,7 +867,7 @@ impl ReaderWorkspace {
             control("history-back", "Back to workspace").on_click(cx.listener(
                 |this, _, window, cx| {
                     this.capture_history_scroll(window, cx);
-                    this.browse(false, window, cx);
+                    this.show_destination(this.workspace_return, window, cx);
                 },
             )),
         );

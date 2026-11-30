@@ -53,12 +53,11 @@ function Invoke-HistoryProof([IntPtr]$Window, [string]$Profile) {
     Click-AccountControl $Window 'reader-fetch-repository'
     $pr = Open-FixturePr $Window 0 42 'First fixture pull request' $head 'src/first.rs'
     $prItem = $pr.cached_reader.active_item
-    Click-AccountControl $Window 'reader-maximize-pane'
     $null = Wait-PrReader 'the immutable PR comparison has the provider merge base' {
         param($pr) $pr.head -ceq $head -and $pr.merge_base -ceq $secondParent
     }
     Wait-OwnedHistoryLabel $Window 'pr-0-comparison-mode' "Pull request comparison${separator}merge base $secondParent${arrow}head $head"
-    $draft = Enter-FixtureAnchoredReview $Window $head 'src/first.rs' -AlreadyMaximized
+    $draft = Enter-FixtureAnchoredReview $Window $head 'src/first.rs'
     Wait-HistoryUnsubmittedDraft $draft $head $prItem
     Add-Evidence 'Open the labeled PR merge-base comparison and save an unsent inline draft' ([ordered]@{
         base = $firstParent; merge_base = $secondParent; head = $head; file = 'src/first.rs'; draft = $draft

@@ -75,30 +75,26 @@ impl ReaderWorkspace {
             self.refresh_cached_history(window, cx);
         }
         if cache_changes > history_changes {
+            self.browse_needs_refresh = true;
             self.refresh_tab_summaries(window, cx);
-            self.refresh_sidebar_counts(window, cx);
             self.refresh_draft_submissions(window, cx);
             if self.surface == Surface::Outbox {
                 self.show_outbox(false, window, cx);
             }
-            let visible = self
-                .layout
-                .panes
-                .iter()
-                .filter_map(|pane| pane.active.and_then(|index| pane.tabs.get(index)))
+            self.stale_tabs = self
+                .tab_views
+                .keys()
+                .chain(self.pending_tabs.keys())
                 .cloned()
-                .collect::<Vec<_>>();
-            for tab in visible {
-                self.load_tab(tab, window, cx);
-            }
-            if self.surface == Surface::Browse
-                && !self.reading_from_inbox
-                && self.search_hits.is_none()
-                && !self.list_busy
-            {
+                .collect();
+            self.refresh_visible_tab_cache(window, cx);
+            if self.surface == Surface::Browse && self.search_hits.is_none() && !self.list_busy {
                 self.browse(false, window, cx);
-            } else if self.surface == Surface::PullRequests {
-                self.refresh_pull_requests(window, cx);
+            } else {
+                self.refresh_sidebar_counts(window, cx);
+                if self.surface == Surface::PullRequests {
+                    self.refresh_pull_requests(window, cx);
+                }
             }
         }
         cx.notify();

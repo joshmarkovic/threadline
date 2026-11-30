@@ -1145,3 +1145,30 @@ fn issue_presentation_preserves_unknowns_versions_and_validated_timeline_sources
     assert_eq!(cleared.milestone, Change::Missing);
     assert_eq!(cleared.reactions, None);
 }
+
+#[test]
+fn build_28_saved_pr_hides_wide_context_and_retains_the_review_position() {
+    use threadline_storage::queue::TabView;
+    let mut saved = serde_json::json!({
+        "scroll_offset": 180, "scroll_anchor": null, "navigation": null,
+        "draft": "review-42", "last_activated": 7,
+        "context": {"selected_issue": 81, "body_revision": "snapshot", "provenance": "body", "ratio": 0.37},
+        "pr_reader": {
+            "context_collapsed": false, "section": "Files", "selected_path": "lib.rs",
+            "diff_mode": "Split", "context_mode": "Issue", "narrow_surface": "Code",
+            "context_scroll": 120, "issue_scroll": 90, "code_scroll": 60, "context_anchor": null,
+            "code_anchor": {"path": "lib.rs", "line": 9, "side": "Right", "original_oid": "abc"}
+        }
+    });
+    for collapsed in [false, true] {
+        saved["pr_reader"]["context_collapsed"] = collapsed.into();
+        let mut view: TabView = serde_json::from_value(saved.clone()).unwrap();
+        assert!(!view.pr_reader.as_ref().unwrap().context_open);
+        view.pr_reader.as_mut().unwrap().context_open = true;
+        let mut expected = saved.clone();
+        let settings = expected["pr_reader"].as_object_mut().unwrap();
+        settings.remove("context_collapsed");
+        settings.insert("context_open".into(), true.into());
+        assert_eq!(serde_json::to_value(view).unwrap(), expected);
+    }
+}

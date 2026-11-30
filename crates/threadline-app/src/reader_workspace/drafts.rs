@@ -195,6 +195,9 @@ struct DraftEditorRequest {
 
 impl ReaderWorkspace {
     pub(super) fn restore_active_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.surface != Surface::Reading {
+            return;
+        }
         let Some(tab) = self
             .layout
             .panes

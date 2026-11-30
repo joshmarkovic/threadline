@@ -140,6 +140,7 @@ try {
         $child = Start-Process -FilePath $exe -PassThru
     }
     $report.process_id = $child.Id
+    Open-InstalledSavedItems $child 'reader-attachment-0'
     $initial = Wait-Control 'reader-attachment-0' 'Open cached image'
     $report.markdown_initial = $initial.Current.Name
     if ($preferencePin) {

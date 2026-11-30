@@ -302,6 +302,7 @@ fn ui_008_pasted_github_comments_reuse_their_cached_tab_and_keep_other_panes(
         format!("https://github.com/fixture/relay/{kind}/{number}{fragment}")
     };
     let enter = |cx: &mut TestAppContext, url: &str| {
+        click(cx, window, "reader-browse");
         cx.update_window(window, |_, window, cx| {
             reader.read(cx).url.focus_handle(cx).focus(window, cx);
             window.press("secondary-a", cx);
@@ -431,6 +432,7 @@ fn ui_008_pasted_github_comments_reuse_their_cached_tab_and_keep_other_panes(
                     .is_some_and(|tab| pr::tab_settings(tab).section == PrSection::Files)
         })
     });
+    click(cx, window, "reader-browse");
     cx.update_window(window, |_, window, cx| {
         reader.read(cx).search.focus_handle(cx).focus(window, cx);
         window.input("PrSearchAnchor", cx);
@@ -756,6 +758,8 @@ fn ui_008_cached_markdown_and_native_editor_survive_immediate_orderly_exit(
         })
         .unwrap()
     });
+    until(cx, |cx| cx.read(|cx| !reader.read(cx).layout_busy));
+    click(cx, window, "reader-resume");
     until(cx, |cx| {
         cx.read(|cx| reader.read(cx).tab_views.contains_key(&tab.id))
     });
@@ -948,6 +952,27 @@ impl ReaderHarness {
         cx: &mut TestAppContext,
         window_size: Size<Pixels>,
     ) -> (gpui_kit::AnyWindowHandle, Entity<ReaderWorkspace>) {
+        let (window, reader) = self.open_home(cx, window_size);
+        if cx.read(|cx| reader.read(cx).active_tab().is_some()) {
+            click(cx, window, "reader-resume");
+            until(cx, |cx| {
+                cx.read(|cx| {
+                    let state = reader.read(cx);
+                    !state.layout_busy
+                        && state
+                            .active_tab()
+                            .is_some_and(|tab| state.tab_views.contains_key(&tab.id))
+                })
+            });
+        }
+        (window, reader)
+    }
+
+    fn open_home(
+        &self,
+        cx: &mut TestAppContext,
+        window_size: Size<Pixels>,
+    ) -> (gpui_kit::AnyWindowHandle, Entity<ReaderWorkspace>) {
         cx.executor().allow_parking();
         let account = self.fixture.account;
         let repositories = self.store.github_repository_views(account).unwrap();
@@ -988,11 +1013,7 @@ impl ReaderHarness {
         until(cx, |cx| {
             cx.read(|cx| {
                 let reader = reader.read(cx);
-                !reader.layout_busy
-                    && (reader.surface == Surface::PullRequests
-                        || reader
-                            .active_tab()
-                            .is_some_and(|tab| reader.tab_views.contains_key(&tab.id)))
+                !reader.layout_busy && reader.surface == Surface::PullRequests
             })
         });
         (window, reader)
@@ -1005,6 +1026,329 @@ fn click(cx: &mut TestAppContext, window: gpui_kit::AnyWindowHandle, id: &'stati
         window.click(id, cx);
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn saved_panes_resume_from_the_inbox_and_browse_fills_a_maximized_reader(cx: &mut TestAppContext) {
+    let setup = ReaderHarness::seeded();
+    let account = setup.fixture.account;
+    let mut layout = setup.store.workspace(account).unwrap().unwrap();
+    layout.focused_pane = 0;
+    setup
+        .store
+        .save_reader_layout(account, &layout, Some(0))
+        .unwrap();
+    let (window, reader) = setup.open_home(cx, size(px(840.), px(650.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("reader-pane-0").is_none());
+        assert!(
+            reader.read(cx).tab_views.is_empty(),
+            "the inbox should not hydrate saved items"
+        );
+        assert!(window.find("reader-resume").visible());
+    })
+    .unwrap();
+    click(cx, window, "reader-resume");
+    until(cx, |cx| {
+        cx.read(|cx| {
+            !reader.read(cx).layout_busy
+                && reader
+                    .read(cx)
+                    .active_tab()
+                    .is_some_and(|tab| reader.read(cx).tab_views.contains_key(&tab.id))
+        })
+    });
+    click(cx, window, "reader-switch-pane-1");
+    until(cx, |cx| {
+        cx.read(|cx| !reader.read(cx).layout_busy && reader.read(cx).layout.focused_pane == 1)
+    });
+    click(cx, window, "reader-browse");
+    until(cx, |cx| cx.read(|cx| !reader.read(cx).rows.is_empty()));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("reader-result-0").visible());
+        assert!(window.try_find("reader-pane-1").is_none());
+    })
+    .unwrap();
+    click(cx, window, "reader-result-0");
+    until(cx, |cx| cx.read(|cx| !reader.read(cx).layout_busy));
+    click(cx, window, "reader-back-to-results");
+    cx.read(|cx| {
+        let state = reader.read(cx);
+        assert!(state.surface == Surface::Browse && state.maximized);
+        assert_eq!(state.layout.panes[0].active, layout.panes[0].active);
+        let saved_items = |pane: &Pane| {
+            pane.tabs
+                .iter()
+                .map(|tab| (tab.id.clone(), tab.item, tab.view.draft.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            saved_items(&state.layout.panes[0]),
+            saved_items(&layout.panes[0])
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn opening_an_activity_item_preserves_the_previous_workspace(cx: &mut TestAppContext) {
+    let setup = ReaderHarness::seeded();
+    let item = setup.fixture.long_discussion;
+    let (window, reader) = setup.open_home(cx, size(px(1280.), px(760.)));
+    click(cx, window, "reader-activity");
+    cx.update_window(window, |_, window, cx| {
+        reader.update(cx, |state, cx| {
+            state.open(item, None, OpenTab::Activation, window, cx)
+        });
+    })
+    .unwrap();
+    until(cx, |cx| cx.read(|cx| !reader.read(cx).layout_busy));
+    click(cx, window, "reader-back-to-activity");
+    click(cx, window, "activity-back");
+    cx.read(|cx| assert!(reader.read(cx).surface == Surface::PullRequests));
+}
+
+#[gpui_kit::test]
+fn returning_to_results_rechecks_changed_cache_and_repository_selection(cx: &mut TestAppContext) {
+    let setup = ReaderHarness::seeded();
+    let account = setup.fixture.account;
+    let repo = setup.fixture.repository;
+    let (window, reader) = setup.open_home(cx, size(px(1240.), px(800.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(format!("reader-repository-{}", repo.0), cx);
+    })
+    .unwrap();
+    until(cx, |cx| cx.read(|cx| !reader.read(cx).rows.is_empty()));
+    let previous = cx.read(|cx| reader.read(cx).list_generation);
+    click(cx, window, "reader-result-0");
+    until(cx, |cx| cx.read(|cx| !reader.read(cx).layout_busy));
+    cx.update_window(window, |_, window, cx| {
+        reader.update(cx, |state, cx| {
+            state.update_sync(
+                crate::sync_worker::SyncUpdate {
+                    account: Some(account),
+                    status: None,
+                    cache_generation: 1,
+                    history_generation: 0,
+                    eligible_outbox: 0,
+                    connection: threadline_core::connectivity::ConnectivityObserver::new(1)
+                        .snapshot(std::time::Duration::ZERO),
+                },
+                window,
+                cx,
+            )
+        });
+    })
+    .unwrap();
+    click(cx, window, "reader-back-to-results");
+    until(cx, |cx| {
+        cx.read(|cx| !reader.read(cx).list_busy && reader.read(cx).list_generation > previous)
+    });
+    click(cx, window, "reader-result-0");
+    until(cx, |cx| cx.read(|cx| !reader.read(cx).layout_busy));
+    setup
+        .store
+        .select_github_repository(account, repo, false)
+        .unwrap();
+    cx.update_window(window, |_, window, cx| {
+        reader.update(cx, |state, cx| {
+            state.set_account(
+                ReaderAccount {
+                    account: Some(account),
+                    profile: setup
+                        .store
+                        .github_access_profiles()
+                        .unwrap()
+                        .first()
+                        .cloned(),
+                    offline: true,
+                    reachability: Reachability::NotAttempted,
+                    repositories: setup.store.github_repository_views(account).unwrap(),
+                },
+                window,
+                cx,
+            );
+            assert!(state.rows.is_empty());
+            assert_eq!(state.scope, ReaderScope::Selected);
+        });
+    })
+    .unwrap();
+    click(cx, window, "reader-back-to-results");
+    until(cx, |cx| cx.read(|cx| !reader.read(cx).list_busy));
+    cx.read(|cx| {
+        assert!(
+            reader
+                .read(cx)
+                .rows
+                .iter()
+                .all(|row| row.repository != repo)
+        )
+    });
+}
+
+#[gpui_kit::test]
+fn the_last_open_item_returns_to_its_list_and_can_be_reopened(cx: &mut TestAppContext) {
+    let setup = ReaderHarness::seeded();
+    let item = setup.fixture.long_discussion;
+    setup.one_pane(&Tab {
+        id: "retained-item".into(),
+        item,
+        view: TabView::default(),
+    });
+    let (window, reader) = setup.open(cx);
+    click(cx, window, "reader-close-tab");
+    until(cx, |cx| {
+        cx.read(|cx| {
+            let state = reader.read(cx);
+            !state.layout_busy
+                && state.surface == Surface::PullRequests
+                && state.active_tab().is_none()
+        })
+    });
+    click(cx, window, "reader-reopen-closed");
+    until(cx, |cx| {
+        cx.read(|cx| {
+            let state = reader.read(cx);
+            !state.layout_busy
+                && state.surface == Surface::Reading
+                && state
+                    .active_tab()
+                    .is_some_and(|tab| tab.id == "retained-item" && tab.item == item)
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn inbox_fills_the_reader_and_open_items_restores_the_saved_files_tab(cx: &mut TestAppContext) {
+    use threadline_storage::pr::{PrSection, PrTabView};
+
+    let setup = ReaderHarness::seeded();
+    let account = setup.fixture.account;
+    let mut layout = setup.store.workspace(account).unwrap().unwrap();
+    let rows = setup.store.pull_inbox(account).unwrap();
+    let item = rows
+        .iter()
+        .find(|row| row.row.item != setup.fixture.reviewed_pr)
+        .unwrap()
+        .row
+        .item;
+    let (left, right) = layout.panes.split_at_mut(1);
+    let right_slot = right[0]
+        .tabs
+        .iter()
+        .position(|tab| tab.item == item)
+        .unwrap_or_else(|| {
+            let available = right[0]
+                .tabs
+                .iter()
+                .position(|tab| tab.view.draft.is_none())
+                .unwrap();
+            if let Some(existing) = left[0].tabs.iter_mut().find(|tab| tab.item == item) {
+                std::mem::swap(existing, &mut right[0].tabs[available]);
+            } else {
+                right[0].tabs[available] = Tab {
+                    id: "saved-inbox-pr".into(),
+                    item,
+                    view: TabView::default(),
+                };
+            }
+            available
+        });
+    left[0].active = Some(0);
+    right[0].active = Some(right_slot);
+    layout.focused_pane = 0;
+    let target = &mut layout.panes[1].tabs[right_slot];
+    let tab_id = target.id.clone();
+    let saved = PrTabView {
+        section: PrSection::Files,
+        selected_path: Some("src/saved.rs".into()),
+        code_scroll: 42,
+        ..Default::default()
+    };
+    target.view.pr_reader = Some(saved.clone());
+    setup
+        .store
+        .save_reader_layout(account, &layout, None)
+        .unwrap();
+    let (window, reader) = setup.open_home(cx, size(px(1700.), px(950.)));
+    let row_id = format!("pull-inbox-item-{}", item.0);
+    for pass in 0..2 {
+        until(cx, |cx| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find(row_id.clone()).is_some()
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| window.click(row_id.clone(), cx))
+            .unwrap();
+        until(cx, |cx| {
+            cx.read(|cx| {
+                let state = reader.read(cx);
+                !state.layout_busy
+                    && state.active_tab().is_some_and(|tab| tab.id == tab_id)
+                    && state
+                        .tab_views
+                        .get(&tab_id)
+                        .is_some_and(|view| view.data.item.is_some())
+            })
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("reader-pane-0").is_none());
+            assert!(window.find("reader-pane-1").bounds().size.width > px(1200.));
+            assert!(window.find("reader-conversation-1").visible());
+            assert!(window.try_find("reader-layout-options").is_none());
+            assert!(window.try_find("reader-tabs-1").is_none());
+        })
+        .unwrap();
+        cx.simulate_keystrokes(window, "secondary-alt-w");
+        cx.run_until_parked();
+        if pass == 0 {
+            click(cx, window, "reader-back-to-pulls");
+        }
+    }
+    click(cx, window, "reader-resume");
+    until(cx, |cx| {
+        cx.read(|cx| {
+            let state = reader.read(cx);
+            state.inbox_detail.is_none() && state.cached_active_panes() == 2
+        })
+    });
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("reader-pane-0").visible() && window.find("reader-pane-1").visible());
+        assert!(window.find("reader-tabs-1").visible());
+        assert!(window.try_find("reader-conversation-1").is_none());
+        assert_eq!(
+            reader
+                .read(cx)
+                .active_tab()
+                .unwrap()
+                .view
+                .pr_reader
+                .as_ref(),
+            Some(&saved)
+        );
+    })
+    .unwrap();
+    let restored = setup.store.workspace(account).unwrap().unwrap();
+    assert_eq!(restored.proportions, layout.proportions);
+    for (restored, original) in restored.panes.iter().zip(&layout.panes) {
+        let identity = |pane: &Pane| {
+            pane.tabs
+                .iter()
+                .map(|tab| (tab.id.clone(), tab.item, tab.view.draft.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(identity(restored), identity(original));
+    }
+    assert_eq!(
+        restored.panes[1].tabs[right_slot].view.pr_reader,
+        Some(saved)
+    );
 }
 
 #[gpui_kit::test]
@@ -1064,9 +1408,7 @@ fn pull_request_inbox_opens_a_cached_pr_and_returns_to_its_group(cx: &mut TestAp
         window.render_frame(cx);
         assert!(window.try_find("reader-split").is_none());
         assert!(window.try_find("reader-search").is_none());
-        window.click("reader-layout-options", cx);
-        window.render_frame(cx);
-        assert!(window.find("reader-split").visible());
+        assert!(window.try_find("reader-layout-options").is_none());
         assert!(window.try_find("reader-move-tab").is_none());
         window.click("reader-back-to-pulls", cx);
         window.render_frame(cx);
@@ -1726,11 +2068,12 @@ fn ui_008_keyboard_find_panes_and_multiline_editor_have_accessible_identity(
             Some(gpui_kit::Role::Group)
         );
         assert_eq!(window.find("reader-pane-0").label(), Some("Pane 1"));
+        window.press("secondary-shift-f", cx);
+        window.render_frame(cx);
         assert_eq!(
             window.find("reader-search-submit").label(),
             Some("Search downloaded")
         );
-        window.press("secondary-shift-f", cx);
         assert!(reader.read(cx).search.focus_handle(cx).is_focused(window));
         window.input("synthetic", cx);
         window.press("enter", cx);
@@ -1740,7 +2083,12 @@ fn ui_008_keyboard_find_panes_and_multiline_editor_have_accessible_identity(
         cx.read(|cx| reader.read(cx).search_reply.is_some())
     });
 
+    click(cx, window, "reader-resume");
+    until(cx, |cx| cx.read(|cx| !reader.read(cx).layout_busy));
     cx.update_window(window, |_, window, cx| {
+        window.simulate_next_frame(cx);
+        window.render_frame(cx);
+        assert!(reader.read(cx).focus[0].is_focused(window));
         window.press("secondary-alt-d", cx);
     })
     .unwrap();
@@ -1868,7 +2216,7 @@ fn ui_008_observed_reader_controls_follow_the_visible_panes(cx: &mut TestAppCont
     setup.store.save_workspace(account, &layout).unwrap();
     let (window, reader) = setup.open(cx);
     until(cx, |cx| {
-        cx.read(|cx| !reader.read(cx).list_busy && !reader.read(cx).rows.is_empty())
+        cx.read(|cx| reader.read(cx).cached_active_panes() == 2)
     });
     cx.read(|cx| {
         let reader = reader.read(cx);
@@ -1889,10 +2237,8 @@ fn ui_008_observed_reader_controls_follow_the_visible_panes(cx: &mut TestAppCont
         window.render_frame(cx);
     })
     .unwrap();
+    assert!(observation.test_control_bounds("reader-search").is_none());
     for control in [
-        "reader-search",
-        "reader-search-submit",
-        "reader-result-0",
         "reader-tab-0-0",
         "reader-tab-0-1",
         "reader-tab-1-0",
@@ -2397,7 +2743,7 @@ fn ui_004_existing_threads_follow_verified_source_lines_in_both_diff_modes(
         item,
         view: TabView {
             pr_reader: Some(PrTabView {
-                context_collapsed: true,
+                context_open: false,
                 code_anchor: Some(ReviewAnchor {
                     path: path.into(),
                     side: SourceSide::Right,
@@ -2820,7 +3166,6 @@ fn verify_narrow_pr_layout_restart(
     })
     .unwrap();
     click(cx, window, "pr-0-review-toggle-editor");
-    click(cx, window, "pr-0-review-toggle-editor");
     cx.update_window(window, |_, window, cx| {
         window.simulate_next_frame(cx);
         window.render_frame(cx);
@@ -3056,6 +3401,16 @@ fn exercise_pr_context(cx: &mut TestAppContext, journey: PrContextJourney) {
     } else {
         setup.open(cx)
     };
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("pr-0-context-body").is_none());
+        assert!(window.try_find("pr-0-merge-open").is_none());
+        assert!(window.try_find("pr-0-download").is_none());
+        assert!(window.find("pr-0-actions").visible());
+    })
+    .unwrap();
+    click(cx, window, "pr-0-context-collapse");
+    until(cx, |cx| cx.read(|cx| !reader.read(cx).layout_busy));
     if restore {
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
@@ -3515,7 +3870,7 @@ fn exercise_pr_context(cx: &mut TestAppContext, journey: PrContextJourney) {
     let settings = original.pr_reader.as_ref().unwrap();
     assert_eq!(settings.section, PrSection::Files);
     assert_eq!(settings.context_mode, PrContextMode::Body);
-    assert!(settings.context_collapsed);
+    assert!(!settings.context_open);
     assert_eq!(settings.selected_path.as_deref(), Some(filenames[1]));
     assert_eq!(
         original.context.as_ref().unwrap().selected_issue,
@@ -4438,6 +4793,7 @@ fn ui_005_offline_merge_targets_the_confirmed_pane_and_updates_the_outbox_badge(
         .unwrap()
         .outbox;
     let (window, reader) = setup.open(cx);
+    click(cx, window, "pr-0-actions");
     click(cx, window, "pr-0-merge-open");
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);

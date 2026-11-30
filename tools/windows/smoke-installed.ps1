@@ -74,6 +74,7 @@ try {
         if ($name -like 'THREADLINE_*') { $start.EnvironmentVariables.Remove($name) }
     }
     $child = [Diagnostics.Process]::Start($start)
+    Open-InstalledSavedItems $child $TabId
     $ownedWindow = Wait-Installed 'a visible owned reader window and preseeded tab' {
         $root = Get-OwnedWindow $child
         $null -ne (Find-OwnedId $root $child.Id $TabId)

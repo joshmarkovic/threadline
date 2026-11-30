@@ -37,11 +37,11 @@ function Invoke-CrossRepositoryPaneProof([IntPtr]$Window) {
     $null = Wait-Reader 'the isolated two-pane downloaded workspace' {
         param($reader) $reader.offline -and $reader.signed_out -and $reader.cached_visible_panes -eq 2
     }
-    Click-AccountControl $Window ('reader-repository-' + $archive.archive)
     Click-AccountControl $Window 'reader-tab-0-1'
     $null = Wait-Reader 'the archive issue is active in the left pane' {
         param($reader) $reader.focused_pane -eq 0 -and $reader.active_item -eq $archive.item
     }
+    Click-AccountControl $Window ('reader-repository-' + $archive.archive)
     Wait-For 'enter the exact saved archive comment search' {
         Set-OwnedFixtureEditValue $Window 'reader-search' 'Search downloaded content' 'Orchid reading checkpoint'
     }
@@ -165,6 +165,7 @@ function Invoke-PaneLifecycleProof([IntPtr]$Window, [string]$Profile) {
     $null = Wait-Reader 'one cached result on the archive item' {
         param($reader) $reader.search_results -eq 1 -and $reader.first_search_item -eq $archive.item
     }
+    Click-AccountControl $Window 'reader-resume'
     Click-AccountControl $Window 'reader-tab-0-0'
     $null = Wait-PaneLayout 'the verified left origin for opening the archive result in the other pane' {
         param($layout, $panes, $reader)
@@ -172,6 +173,7 @@ function Invoke-PaneLifecycleProof([IntPtr]$Window, [string]$Profile) {
             $panes.Count -eq 2 -and $panes[0].tab -ceq $leftOrder[0] -and
             $reader.search_results -eq 1 -and $reader.first_search_item -eq $archive.item
     }
+    Click-AccountControl $Window 'reader-back-to-results'
     Click-AccountControl $Window 'reader-beside-0'
     $beside = Wait-PaneLayout 'open the archive beside the original tabs without replacing them' {
         param($layout, $panes, $reader)
@@ -196,6 +198,7 @@ function Invoke-PaneLifecycleProof([IntPtr]$Window, [string]$Profile) {
     $null = Wait-Reader 'the original archive tab is active before following its search anchor' {
         param($reader) $reader.focused_pane -eq 0 -and $reader.active_item -eq $archive.item
     }
+    Click-AccountControl $Window 'reader-back-to-results'
     Click-AccountControl $Window 'reader-result-0'
     $null = Wait-PaneLayout 'the original archive view has its exact cached discussion anchor' {
         param($layout, $panes)

@@ -136,6 +136,7 @@ impl ReaderWorkspace {
     pub(super) fn shared_pr_observation(&self, cx: &gpui_kit::App) -> Vec<SharedPrPaneObservation> {
         static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if self.maximized
+            || self.inbox_detail.is_some()
             || !*ENABLED.get_or_init(|| {
                 std::env::var_os("THREADLINE_E2E_SHARED_PR").is_some_and(|value| value == "1")
             })
@@ -176,7 +177,7 @@ impl ReaderWorkspace {
     pub(super) fn pr_observation(&self, tab: &Tab, cx: &gpui_kit::App) -> Option<PrObservation> {
         let cached = self.tab_views.get(&tab.id)?;
         (cached.data.item.as_ref()?.kind == threadline_storage::ItemKind::PullRequest).then(|| {
-            let settings = tab_settings(tab);
+            let settings = tab_settings(&self.displayed_tab(tab));
             let pr = cached.pr.as_deref();
             let page = |target| {
                 pr.and_then(|pr| {
@@ -190,7 +191,7 @@ impl ReaderWorkspace {
             PrObservation {
                 section: format!("{:?}", settings.section),
                 context_mode: format!("{:?}", settings.context_mode),
-                context_collapsed: settings.context_collapsed,
+                context_collapsed: !settings.context_open,
                 context_ratio: tab
                     .view
                     .context
@@ -331,6 +332,24 @@ impl ReaderWorkspace {
                 false,
                 cx,
             ));
+        }
+        if pr.is_some() {
+            let id = format!("pr-{pane}-actions");
+            let target = tab.id.clone();
+            top = top.child(div().flex_1()).child(
+                self.observed_control(
+                    id.clone(),
+                    super::view::quiet(id, "Details & actions")
+                        .selected(self.pr_details.contains(&tab.id))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.pr_details.remove(&target) {
+                                this.pr_details.insert(target.clone());
+                            }
+                            cx.notify();
+                        })),
+                    false,
+                ),
+            );
         }
         let mut panel = div()
             .flex()
@@ -478,58 +497,81 @@ impl ReaderWorkspace {
             (Change::Value(false), _) => "Open",
             _ => "State not downloaded",
         };
-        let mut header = div().flex().flex_col().flex_shrink_0().gap_1().p_2().child(
-            div()
-                .text_sm()
-                .child(format!("Pull request #{} · {title}", item.locator.number)),
-        );
+        let id = format!("pr-{pane}-title");
+        let mut summary = vec![state.to_owned()];
         if let Some(pr) = pr {
-            let h = &pr.data.header;
-            let draft = match h.draft {
-                Some(true) => "Draft",
-                Some(false) => "Ready for review",
-                None => "Draft state unknown",
-            };
-            let reviewers = h.requested_reviewers.as_ref().map_or_else(
-                || "Requested reviewers unknown".into(),
-                |names| {
-                    if names.is_empty() {
-                        "No outstanding review requests".into()
-                    } else {
-                        format!("Requested reviewers {}", names.join(", "))
-                    }
-                },
-            );
-            let refs = format!(
-                "{} → {}",
-                h.head_ref.as_deref().unwrap_or("Unknown source branch"),
-                h.base_ref.as_deref().unwrap_or("Unknown target branch")
-            );
-            header = header
-                .child(pr_status(
-                    format!("pr-{pane}-merge-state"),
-                    format!(
-                        "{state} · {draft} · {} · {refs}",
-                        h.author.as_deref().unwrap_or("Unknown author")
+            let fields = &pr.data.header;
+            if fields.draft == Some(true) {
+                summary.push("Draft".into());
+            }
+            if let Some(author) = &fields.author {
+                summary.push(format!("@{author}"));
+            }
+            if let Some((head, base)) = fields.head_ref.as_ref().zip(fields.base_ref.as_ref()) {
+                summary.push(format!("{head} → {base}"));
+            }
+        }
+        let mut header = div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .gap_1()
+            .px_3()
+            .py_2()
+            .child(
+                div()
+                    .id(id.clone())
+                    .accessibility_id(id)
+                    .role(Role::Heading)
+                    .text_lg()
+                    .child(format!("#{}  {title}", item.locator.number)),
+            )
+            .child(pr_status(
+                format!("pr-{pane}-merge-state"),
+                summary.join(" · "),
+                palette,
+            ));
+        if let Some(pr) = pr.filter(|_| self.pr_details.contains(&tab.id)) {
+            let fields = &pr.data.header;
+            let mut details = Vec::new();
+            if let Some(names) = &fields.requested_reviewers
+                && !names.is_empty()
+            {
+                details.push(format!("Review requested from {}", names.join(", ")));
+            }
+            if let Some(decision) = &fields.review_decision {
+                details.push(decision.clone());
+            }
+            if let Some(created) = fields.created_at_ms {
+                details.push(format!("Opened {}", time_label(zone, Some(created))));
+            }
+            if let Some(merged) = fields.merged_at_ms {
+                details.push(format!("Merged {}", time_label(zone, Some(merged))));
+            }
+            details.push(format!("Head {}", &pr.data.revision.head.as_str()[..12]));
+            header = header.child(
+                div()
+                    .id(format!("pr-{pane}-actions-panel"))
+                    .role(Role::Group)
+                    .aria_label("Pull request details and actions")
+                    .max_h(px(260.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(palette.muted)
+                            .child(details.join(" · ")),
+                    )
+                    .child(self.merge_view(pane, tab, pr, palette, cx))
+                    .children(
+                        (!self.merge_views.contains_key(&tab.id))
+                            .then(|| self.pr_download_header(pane, tab, pr, palette, cx)),
                     ),
-                    palette,
-                ))
-                .child(div().text_xs().text_color(palette.muted).child(format!(
-                        "{reviewers} · {}",
-                        h.review_decision
-                            .as_deref()
-                            .unwrap_or("Review decision unknown")
-                    )))
-                .child(div().text_xs().text_color(palette.muted).child(format!(
-                    "Opened {} · merged {} · Head {}",
-                    time_label(zone, h.created_at_ms),
-                    time_label(zone, h.merged_at_ms),
-                    &pr.data.revision.head.as_str()[..12],
-                )))
-                .child(self.pr_download_header(pane, tab, pr, palette, cx))
-                .child(self.merge_view(pane, tab, pr, palette, cx));
-        } else {
-            header = header.child(pr_status(format!("pr-{pane}-merge-state"), state, palette));
+            );
         }
         header.into_any_element()
     }
@@ -881,13 +923,13 @@ impl ReaderWorkspace {
         } else {
             strip = strip.child(self.pr_control(
                 &format!("pr-{pane}-context-collapse"),
-                if settings.context_collapsed {
-                    "Show context"
-                } else {
+                if settings.context_open {
                     "Collapse context"
+                } else {
+                    "Show context"
                 },
                 tab,
-                Command::Collapse(!settings.context_collapsed),
+                Command::Collapse(settings.context_open),
                 false,
                 false,
                 cx,
@@ -902,7 +944,7 @@ impl ReaderWorkspace {
         let show_context = if narrow {
             settings.narrow_surface == NarrowSurface::Context
         } else {
-            !settings.context_collapsed
+            settings.context_open
         };
         let show_code = !narrow || settings.narrow_surface == NarrowSurface::Code;
         let mut body = div().flex().flex_1().min_h_0().min_w_0();
@@ -1682,6 +1724,16 @@ impl ReaderWorkspace {
         }
         match command {
             Command::Section(section) => {
+                if let Some((id, current)) = self.inbox_detail.as_mut()
+                    && *id == tab.id
+                {
+                    if *current != section {
+                        *current = section;
+                        self.load_tab(tab.clone(), window, cx);
+                        cx.notify();
+                    }
+                    return;
+                }
                 if section != PrSection::Files
                     && tab_settings(tab).section == PrSection::Files
                     && let Some(pr) = self
@@ -1695,7 +1747,7 @@ impl ReaderWorkspace {
             }
             Command::Mode(mode) => self.set_context_mode(tab.clone(), mode, window, cx),
             Command::Collapse(collapsed) => {
-                self.edit_pr_tab(tab, |view| view.context_collapsed = collapsed, window, cx)
+                self.edit_pr_tab(tab, |view| view.context_open = !collapsed, window, cx)
             }
             Command::Surface(surface) => {
                 self.edit_pr_tab(tab, |view| view.narrow_surface = surface, window, cx);
@@ -1861,7 +1913,7 @@ impl ReaderWorkspace {
         }
     }
 
-    fn current_pr(&self, id: &str) -> Option<&PullRequestView> {
+    pub(super) fn current_pr(&self, id: &str) -> Option<&PullRequestView> {
         self.tab_views.get(id)?.pr.as_deref()
     }
 
@@ -1900,9 +1952,13 @@ impl ReaderWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(pr) = self.current_pr(&tab.id) else {
+        let Some(view) = self.tab_views.get(&tab.id) else {
             return;
         };
+        let Some(pr) = view.pr.as_deref() else {
+            return;
+        };
+        let generation = view.read_generation;
         let revision = pr.data.revision.clone();
         let revision_id = revision.id;
         let id = tab.id.clone();
@@ -1915,13 +1971,18 @@ impl ReaderWorkspace {
                 .as_ref()
                 .map(|file| file.summary.path.clone())
         });
+        let previous_file = pr
+            .data
+            .files
+            .as_ref()
+            .and_then(|files| files.selected.clone());
         self.launch(
             window,
             cx,
             move |store| match family {
                 PrFamily::Files => {
                     let selected = selected.as_deref();
-                    FilePage::read(store, &revision, selected, after.as_deref())
+                    FilePage::read(store, &revision, selected, after.as_deref(), previous_file)
                         .map(|page| (Some(page), None))
                 }
                 _ => store
@@ -1939,9 +2000,13 @@ impl ReaderWorkspace {
                 else {
                     return;
                 };
+                let tab = this.displayed_tab(&tab).into_owned();
                 let Some(tab_view) = this.tab_views.get_mut(&id) else {
                     return;
                 };
+                if tab_view.read_generation != generation {
+                    return;
+                }
                 let Some(pr_view) = tab_view.pr.take() else {
                     return;
                 };

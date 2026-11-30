@@ -1051,6 +1051,15 @@ try {
     $launchReturned = [Diagnostics.Stopwatch]::GetTimestamp()
     $report.app_pid = $app.Id
     $window = Get-ReadyWindow
+    if ($ReaderProof -in @('Offline','PanePositions','PaneLifecycle','CachedCommentLinks','DisplayTimeZone',
+            'Performance','PerformancePhysical','LargeWorkspace','NativeLifecycle','OfflineMixedOutbox')) {
+        if ($ReaderProof -ceq 'Offline') {
+            Wait-For 'the pull request inbox before resuming saved offline tabs' {
+                $null -ne (Find-OwnedFixtureControl $window 'reader-pull-inbox' -AllowDisabled)
+            }
+        }
+        Open-FixtureSavedItems $window
+    }
     if ($ReaderProof -eq 'LargeWorkspace') { $cachedReady = Wait-LargeWorkspaceReady $window }
     $coldMs = $clock.Elapsed.TotalMilliseconds
     if ($ReaderProof -eq 'LargeWorkspace') {

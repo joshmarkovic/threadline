@@ -64,6 +64,7 @@ function Invoke-PrOfflinePinProof([IntPtr]$Window, [string]$Profile) {
 
     Set-WriteFixtureOffline $Window $true
     Set-AccessPhase 'pr-pin-offline'
+    Open-FixturePrActions $Window 'pr-0-download-context'
     Click-AccountControl $Window 'pr-0-download-context'
     $null = Wait-FixturePrPin 'Pending' $item
     Click-AccountControl $Window 'pr-0-cancel-download'

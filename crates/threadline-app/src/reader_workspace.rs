@@ -207,6 +207,7 @@ pub(crate) struct ReaderWorkspace {
     forward: Vec<ItemId>,
     layout: Workspace,
     layout_busy: bool,
+    has_closed_tabs: bool,
     pending_tab_selection: Option<String>,
     surface_focus: FocusHandle,
     inbox_focus: FocusHandle,
@@ -217,6 +218,7 @@ pub(crate) struct ReaderWorkspace {
     tab_summaries: HashMap<ItemId, BrowseRow>,
     tab_summary_request: u64,
     pending_tabs: HashMap<String, u64>,
+    stale_tabs: HashSet<String>,
     tab_generation: u64,
     generation: u64,
     list_generation: u64,
@@ -224,6 +226,8 @@ pub(crate) struct ReaderWorkspace {
     filter: BrowseFilter,
     saved: Vec<(String, BrowseFilter)>,
     rows: Vec<threadline_storage::reader::BrowseRow>,
+    browse_scroll: ScrollHandle,
+    browse_needs_refresh: bool,
     next: Option<ItemId>,
     coverage: Option<(threadline_storage::resources::Coverage, Option<i64>)>,
     list_busy: bool,
@@ -244,7 +248,10 @@ pub(crate) struct ReaderWorkspace {
     filters_open: bool,
     layout_options_open: bool,
     pull_requests: pull_requests::PullRequestList,
-    reading_from_inbox: bool,
+    reading_origin: Surface,
+    inbox_detail: Option<(String, threadline_storage::pr::PrSection)>,
+    workspace_return: Surface,
+    pr_details: HashSet<String>,
     surface: Surface,
     history: history_view::HistoryState,
     activity: activity_view::ActivityState,
@@ -272,6 +279,7 @@ pub(crate) struct ReaderWorkspace {
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Surface {
     Browse,
+    Reading,
     PullRequests,
     Activity,
     NotificationSettings,
@@ -297,6 +305,7 @@ struct ItemData {
 #[derive(Clone, Copy)]
 enum OpenTab {
     CurrentPane,
+    Inbox,
     Beside,
     DuplicateBeside,
     Activation,
@@ -308,6 +317,7 @@ impl ItemData {
         account: AccountId,
         actor: Option<std::num::NonZeroU64>,
         tab: &Tab,
+        previous_file: Option<(threadline_storage::pr::PrRevision, Arc<pr::SelectedFile>)>,
     ) -> Outcome<Self> {
         let item = tab.item;
         let (discussion, anchor_missing) = match tab
@@ -340,7 +350,7 @@ impl ItemData {
             .as_ref()
             .is_some_and(|item| item.kind == threadline_storage::ItemKind::PullRequest)
         {
-            pr::PullRequestData::read(store, account, tab)?
+            pr::PullRequestData::read(store, account, tab, previous_file)?
         } else {
             None
         };
@@ -374,6 +384,7 @@ impl ItemData {
 }
 
 struct ItemView {
+    read_generation: u64,
     data: ItemData,
     pr: Option<Box<pr::PullRequestView>>,
     body: Option<media::CachedMarkdown>,
@@ -433,7 +444,7 @@ impl ReaderWorkspace {
             .as_deref();
         let inspect_layout = mode == Some("layout");
         if !(mode == Some("1") || inspect_layout)
-            || self.surface != Surface::Browse
+            || self.surface != Surface::Reading
             || self.maximized && !inspect_layout
         {
             return None;
@@ -681,6 +692,7 @@ impl ReaderWorkspace {
             forward: Vec::new(),
             layout: empty_workspace(),
             layout_busy: false,
+            has_closed_tabs: false,
             pending_tab_selection: None,
             surface_focus: cx.focus_handle(),
             inbox_focus: cx.focus_handle(),
@@ -691,6 +703,7 @@ impl ReaderWorkspace {
             tab_summaries: HashMap::new(),
             tab_summary_request: 0,
             pending_tabs: HashMap::new(),
+            stale_tabs: HashSet::new(),
             tab_generation: 0,
             generation: 0,
             list_generation: 0,
@@ -698,6 +711,8 @@ impl ReaderWorkspace {
             filter: BrowseFilter::default(),
             saved: Vec::new(),
             rows: Vec::new(),
+            browse_scroll: ScrollHandle::new(),
+            browse_needs_refresh: false,
             next: None,
             coverage: None,
             list_busy: false,
@@ -718,8 +733,11 @@ impl ReaderWorkspace {
             filters_open: false,
             layout_options_open: false,
             pull_requests: Default::default(),
-            reading_from_inbox: false,
-            surface: Surface::Browse,
+            reading_origin: Surface::PullRequests,
+            inbox_detail: None,
+            workspace_return: Surface::PullRequests,
+            pr_details: HashSet::new(),
+            surface: Surface::PullRequests,
             history: history_view::HistoryState::default(),
             activity: activity_view::ActivityState::default(),
             sync_panel: None,
@@ -743,6 +761,9 @@ impl ReaderWorkspace {
             status: None,
         };
         reader.ensure_focus_handles(MAX_PANES, window, cx);
+        reader
+            .focus_events
+            .push(cx.observe_window_bounds(window, Self::refresh_visible_tab_cache));
         reader
             .focus_events
             .push(
@@ -836,7 +857,7 @@ impl ReaderWorkspace {
                         this.status = Some("Could not schedule a refresh of monitored items.");
                     }
                 }
-                if this.surface == Surface::Browse && !this.reading_from_inbox {
+                if this.surface == Surface::Browse {
                     this.browse(false, window, cx);
                 } else if this.surface == Surface::PullRequests {
                     this.refresh_pull_requests(window, cx);
@@ -848,7 +869,7 @@ impl ReaderWorkspace {
     }
 
     pub(crate) fn focus_active(&self, window: &mut Window) {
-        let focus = if self.surface == Surface::Browse {
+        let focus = if self.surface == Surface::Reading {
             self.focus
                 .get(self.layout.focused_pane)
                 .unwrap_or(&self.surface_focus)
@@ -859,6 +880,120 @@ impl ReaderWorkspace {
         }
         .clone();
         window.on_next_frame(move |window, cx| focus.focus(window, cx));
+    }
+
+    fn show_reading(&mut self, window: &mut Window) {
+        if self.surface != Surface::Reading {
+            self.reading_origin = self.surface;
+            self.surface = Surface::Reading;
+            self.layout_options_open = false;
+            self.focus_active(window);
+        }
+    }
+
+    fn displayed_tab<'a>(&self, tab: &'a Tab) -> std::borrow::Cow<'a, Tab> {
+        if let Some((id, section)) = &self.inbox_detail
+            && id == &tab.id
+            && *section != Self::saved_pr_section(tab)
+        {
+            let mut display = tab.clone();
+            display
+                .view
+                .pr_reader
+                .get_or_insert_with(Default::default)
+                .section = *section;
+            return std::borrow::Cow::Owned(display);
+        }
+        std::borrow::Cow::Borrowed(tab)
+    }
+
+    fn saved_pr_section(tab: &Tab) -> threadline_storage::pr::PrSection {
+        tab.view
+            .pr_reader
+            .as_ref()
+            .map_or_else(Default::default, |settings| settings.section)
+    }
+
+    fn end_inbox_detail(&mut self) {
+        if let Some((id, section)) = self.inbox_detail.take()
+            && self
+                .layout
+                .panes
+                .iter()
+                .flat_map(|pane| &pane.tabs)
+                .find(|tab| tab.id == id)
+                .is_some_and(|tab| Self::saved_pr_section(tab) != section)
+        {
+            self.tab_views.remove(&id);
+            self.pending_tabs.remove(&id);
+        }
+    }
+
+    fn resume_reading(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_reading(window);
+        if self.active_tab().is_none()
+            && let Some(index) = self
+                .layout
+                .panes
+                .iter()
+                .position(|pane| pane.active.is_some())
+        {
+            self.remember_pane_focus(index, window, cx);
+        }
+        self.load_visible(window, cx);
+        self.restore_active_draft(window, cx);
+        self.focus_active(window);
+        cx.notify();
+    }
+
+    fn leave_reader(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let workspace = self.workspace_return;
+        self.show_destination(self.reading_origin, window, cx);
+        self.workspace_return = workspace;
+    }
+
+    fn remember_workspace(&mut self) {
+        if matches!(
+            self.surface,
+            Surface::Reading | Surface::Browse | Surface::PullRequests
+        ) {
+            self.workspace_return = self.surface;
+        }
+    }
+
+    fn show_destination(
+        &mut self,
+        destination: Surface,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match destination {
+            Surface::Browse => {
+                if self.browse_needs_refresh {
+                    if self.search_hits.is_some() {
+                        self.local_search(window, cx);
+                    } else {
+                        self.browse(false, window, cx);
+                    }
+                } else {
+                    self.surface = Surface::Browse;
+                    cx.notify();
+                }
+                self.surface_focus.focus(window, cx);
+            }
+            Surface::Activity | Surface::NotificationSettings => {
+                self.show_activity(destination == Surface::NotificationSettings, window, cx)
+            }
+            Surface::History => self.show_history(window, cx),
+            Surface::Outbox => self.show_outbox(false, window, cx),
+            Surface::Storage => self.show_cache(window, cx),
+            Surface::Reading if self.active_tab().is_some() => {
+                let origin = self.reading_origin;
+                self.resume_reading(window, cx);
+                self.reading_origin = origin;
+            }
+            Surface::PullRequests | Surface::Reading => self.show_pull_requests(window, cx),
+        }
     }
 
     pub(crate) fn set_account(
@@ -923,9 +1058,13 @@ impl ReaderWorkspace {
             self.layout = empty_workspace();
             self.maximized = false;
             self.filter = BrowseFilter::default();
-            self.surface = Surface::Browse;
+            self.surface = Surface::PullRequests;
             self.pull_requests = Default::default();
-            self.reading_from_inbox = false;
+            self.reading_origin = Surface::PullRequests;
+            self.inbox_detail = None;
+            self.workspace_return = Surface::PullRequests;
+            self.pr_details.clear();
+            self.has_closed_tabs = false;
             self.layout_options_open = false;
             self.history = history_view::HistoryState::default();
             self.activity = activity_view::ActivityState::default();
@@ -936,6 +1075,8 @@ impl ReaderWorkspace {
                 self.sync_render_watch = None;
             }
             self.rows.clear();
+            self.browse_scroll = ScrollHandle::new();
+            self.browse_needs_refresh = false;
             self.next = None;
             self.saved.clear();
             self.list_busy = false;
@@ -944,6 +1085,7 @@ impl ReaderWorkspace {
             self.tab_views.clear();
             self.tab_summaries.clear();
             self.pending_tabs.clear();
+            self.stale_tabs.clear();
             self.pending_tab_selection = None;
             self.search_hits = None;
             self.search_reply = None;
@@ -962,6 +1104,27 @@ impl ReaderWorkspace {
         self.repositories = repositories;
         if !changed && scope_changed {
             self.pull_requests.selection_changed();
+            if let ReaderScope::Repository(id) = self.scope
+                && !self
+                    .repositories
+                    .iter()
+                    .any(|repo| repo.id == id && repo.selected)
+            {
+                self.scope = ReaderScope::Selected;
+            }
+            self.browse_needs_refresh = true;
+            self.list_generation += 1;
+            self.list_busy = false;
+            self.rows.clear();
+            self.next = None;
+            self.coverage = None;
+            self.counts = None;
+            self.browse_scroll = ScrollHandle::new();
+            if let Some(hits) = self.search_hits.as_mut() {
+                hits.clear();
+            }
+            self.remote_generation += 1;
+            self.remote_search = None;
         }
         if changed {
             self.adopt_sync_snapshot(window, cx);
@@ -993,12 +1156,18 @@ impl ReaderWorkspace {
                             return Ok(None);
                         };
                         let summaries = store.tab_summaries(account, &open_items(&layout))?;
-                        Ok(Some((layout, maximized, summaries)))
+                        Ok(Some((
+                            layout,
+                            maximized,
+                            summaries,
+                            store.has_closed_tabs(account)?,
+                        )))
                     },
                     move |this, result, window, cx| {
                         this.layout_busy = false;
                         match result {
-                            Ok(Some((mut layout, maximized, summaries))) => {
+                            Ok(Some((mut layout, maximized, summaries, has_closed_tabs))) => {
+                                this.has_closed_tabs = has_closed_tabs;
                                 this.ensure_focus_handles(layout.panes.len(), window, cx);
                                 layout.record_focused_tab_activation();
                                 this.layout = layout;
@@ -1016,11 +1185,13 @@ impl ReaderWorkspace {
                                 this.status = Some("The saved workspace could not be loaded.")
                             }
                         }
-                        if this.initial_browse.is_some()
-                            && this.surface == Surface::Browse
-                            && this.layout.panes.iter().all(|pane| pane.tabs.is_empty())
+                        if this.initial_browse.take().is_some()
+                            && this.surface == Surface::PullRequests
                         {
                             this.show_pull_requests(window, cx);
+                        }
+                        if this.surface != Surface::Browse {
+                            let selection = this.pull_requests.selection;
                             this.launch(
                                 window,
                                 cx,
@@ -1030,18 +1201,21 @@ impl ReaderWorkspace {
                                         store.sidebar_counts(account, ReaderScope::Selected)?,
                                     ))
                                 },
-                                |this, result, _, _| {
+                                move |this, result, _, _| {
                                     if let Ok((views, counts)) = result {
                                         this.saved = views;
-                                        if this.scope == ReaderScope::Selected {
+                                        if this.scope == ReaderScope::Selected
+                                            && this.pull_requests.selection == selection
+                                        {
                                             this.counts = Some(counts);
                                         }
                                     }
                                 },
                             );
                         }
-                        this.load_visible(window, cx);
-                        this.browse_after_visible_restore(window, cx);
+                        if this.surface == Surface::Reading {
+                            this.load_visible(window, cx);
+                        }
                         this.maybe_start_sync();
                         this.restore_active_draft(window, cx);
                         this.focus_active(window);
@@ -1051,10 +1225,13 @@ impl ReaderWorkspace {
                 );
             }
             if !changed && scope_changed && self.initial_browse.is_none() {
+                if self.surface != Surface::Browse || self.search_hits.is_some() {
+                    self.refresh_sidebar_counts(window, cx);
+                }
                 if self.surface == Surface::PullRequests {
                     self.refresh_pull_requests(window, cx);
                 } else if self.surface == Surface::Browse {
-                    self.browse(false, window, cx);
+                    self.show_destination(Surface::Browse, window, cx);
                 }
             }
         }
@@ -1221,8 +1398,8 @@ impl ReaderWorkspace {
         }
         self.initial_browse = None;
         let after = more.then_some(self.next).flatten();
+        self.browse_needs_refresh = false;
         self.surface = Surface::Browse;
-        self.reading_from_inbox = false;
         let scope = self.scope;
         let filter = self.filter.clone();
         self.list_generation += 1;
@@ -1274,27 +1451,9 @@ impl ReaderWorkspace {
         cx.notify();
     }
 
-    fn browse_after_visible_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(generation) = self.initial_browse else {
-            return;
-        };
-        if self.surface != Surface::Browse || generation != self.list_generation {
-            self.initial_browse = None;
-        } else if !self.layout_busy
-            && !self.layout.panes.iter().any(|pane| {
-                pane.active
-                    .and_then(|index| pane.tabs.get(index))
-                    .is_some_and(|tab| self.pending_tabs.contains_key(&tab.id))
-            })
-        {
-            // Browse counts scan the selected scope using the same SQLite reader as cached tabs.
-            self.browse(false, window, cx);
-        }
-    }
-
     fn local_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.reading_from_inbox = false;
         let Some(account) = self.account else { return };
+        self.browse_needs_refresh = false;
         let phrase = self.search.read(cx).value().to_string();
         if phrase.trim().is_empty() {
             self.browse(false, window, cx);
@@ -1304,6 +1463,7 @@ impl ReaderWorkspace {
         self.list_generation += 1;
         let generation = self.list_generation;
         self.list_busy = true;
+        self.search_hits = Some(Vec::new());
         self.search_reply = None;
         #[cfg(feature = "e2e")]
         self.performance
@@ -1472,21 +1632,50 @@ impl ReaderWorkspace {
         {
             self.refresh_tab_summaries(window, cx);
         }
+        self.refresh_visible_tab_cache(window, cx);
+    }
+
+    fn focused_pane_only(&self, window: &Window) -> bool {
+        self.inbox_detail.is_some()
+            || self.maximized
+            || window.viewport_size().width.as_f32() < 260. + 390. * self.layout.panes.len() as f32
+    }
+
+    pub(crate) fn refresh_visible_tab_cache(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.workspace_visible || self.surface != Surface::Reading {
+            return;
+        }
+        let focused_only = self.focused_pane_only(window);
         let tabs: Vec<_> = self
             .layout
             .panes
             .iter()
-            .filter_map(|pane| pane.active.and_then(|i| pane.tabs.get(i)))
+            .enumerate()
+            .filter(|(index, _)| !focused_only || *index == self.layout.focused_pane)
+            .filter_map(|(_, pane)| pane.active.and_then(|index| pane.tabs.get(index)))
+            .filter(|tab| {
+                self.inbox_detail
+                    .as_ref()
+                    .is_none_or(|(id, _)| *id == tab.id)
+            })
+            .filter(|tab| {
+                self.stale_tabs.contains(&tab.id)
+                    || !self.tab_views.contains_key(&tab.id)
+                        && !self.pending_tabs.contains_key(&tab.id)
+            })
             .cloned()
             .collect();
         for tab in tabs {
-            if !self.tab_views.contains_key(&tab.id) && !self.pending_tabs.contains_key(&tab.id) {
-                self.load_tab(tab, window, cx);
-            }
+            self.load_tab(tab, window, cx);
         }
     }
 
     fn prepare_tab_read(&mut self, tab: &Tab) -> u64 {
+        self.stale_tabs.remove(&tab.id);
         self.tab_generation += 1;
         self.pending_tabs
             .insert(tab.id.clone(), self.tab_generation);
@@ -1497,11 +1686,17 @@ impl ReaderWorkspace {
         let Some(account) = self.account else { return };
         let actor = self.actor;
         let request = self.prepare_tab_read(&tab);
-        let source = tab.clone();
+        let source = self.displayed_tab(&tab).into_owned();
+        let previous_file = self.current_pr(&tab.id).and_then(|pr| {
+            Some((
+                pr.data.revision.clone(),
+                pr.data.files.as_ref()?.selected.clone()?,
+            ))
+        });
         self.launch(
             window,
             cx,
-            move |store| ItemData::read(store, account, actor, &source),
+            move |store| ItemData::read(store, account, actor, &source, previous_file),
             move |this, result, window, cx| this.apply_tab_read(&tab, request, result, window, cx),
         );
     }
@@ -1530,9 +1725,9 @@ impl ReaderWorkspace {
             .find(|tab| tab.id == id && tab.item == item)
             .cloned()
         else {
-            self.browse_after_visible_restore(window, cx);
             return;
         };
+        let tab = self.displayed_tab(&tab).into_owned();
         match result {
             Ok(mut data) => {
                 if let Some(item) = &data.item
@@ -1588,6 +1783,7 @@ impl ReaderWorkspace {
                 self.tab_views.insert(
                     id,
                     ItemView {
+                        read_generation: request,
                         data,
                         pr,
                         body,
@@ -1607,12 +1803,16 @@ impl ReaderWorkspace {
             }
             Err(_) => self.status = Some("The cached item could not be loaded."),
         }
-        self.browse_after_visible_restore(window, cx);
         self.maybe_start_sync();
     }
 
     fn capture_scroll(&mut self, cx: &gpui_kit::App) {
         for tab in self.layout.panes.iter_mut().flat_map(|pane| &mut pane.tabs) {
+            if self.inbox_detail.as_ref().is_some_and(|(id, section)| {
+                id == &tab.id && *section != Self::saved_pr_section(tab)
+            }) {
+                continue;
+            }
             if let Some(view) = self.tab_views.get(&tab.id) {
                 tab.view.scroll_offset = (-view.scroll.offset().y.as_f32()).max(0.) as u64;
                 if let Some(pr_view) = view.pr.as_ref() {
@@ -1654,6 +1854,15 @@ impl ReaderWorkspace {
         if self.layout_busy {
             return;
         }
+        if self.inbox_detail.as_ref().is_some_and(|(id, _)| {
+            layout
+                .panes
+                .get(layout.focused_pane)
+                .and_then(|pane| pane.active.and_then(|index| pane.tabs.get(index)))
+                .is_none_or(|tab| tab.id != *id)
+        }) {
+            self.end_inbox_detail();
+        }
         self.layout_busy = true;
         layout.record_focused_tab_activation();
         let remaining: HashSet<_> = layout
@@ -1670,6 +1879,7 @@ impl ReaderWorkspace {
             .cloned()
             .collect();
         let state = layout.clone();
+        let closed = !closing_positions.is_empty();
         let maximized = self.maximized.then_some(layout.focused_pane);
         let optimistic = show_cached
             && target.as_ref().is_some_and(|tab| {
@@ -1703,7 +1913,7 @@ impl ReaderWorkspace {
                     &closing_positions,
                 )?;
                 Ok(preload.map(|(tab, request)| {
-                    let result = ItemData::read(store, account, actor, &tab);
+                    let result = ItemData::read(store, account, actor, &tab, None);
                     (tab, request, result)
                 }))
             },
@@ -1712,6 +1922,7 @@ impl ReaderWorkspace {
                 let editor_to_focus = this.editor_to_focus.take();
                 match result {
                     Ok(preloaded) => {
+                        this.has_closed_tabs |= closed;
                         let reloading = layout
                             .panes
                             .iter()
@@ -1735,6 +1946,17 @@ impl ReaderWorkspace {
                             .cloned()
                             .collect::<Vec<_>>();
                         this.layout = layout;
+                        this.pr_details.retain(|id| {
+                            this.layout
+                                .panes
+                                .iter()
+                                .any(|pane| pane.tabs.iter().any(|tab| tab.id == *id))
+                        });
+                        if this.surface == Surface::Reading
+                            && this.layout.panes.iter().all(|pane| pane.tabs.is_empty())
+                        {
+                            this.leave_reader(window, cx);
+                        }
                         this.tab_views.retain(|id, _| {
                             this.layout
                                 .panes
@@ -1759,14 +1981,16 @@ impl ReaderWorkspace {
                                 .iter()
                                 .any(|pane| pane.tabs.iter().any(|tab| tab.id == editor.tab_id))
                         });
-                        for tab in reloading {
-                            this.load_tab(tab, window, cx);
-                        }
+                        this.stale_tabs
+                            .extend(reloading.into_iter().map(|tab| tab.id));
                         this.load_visible(window, cx);
                         if let Some((tab, request, result)) = preloaded {
                             this.apply_tab_read(&tab, request, result, window, cx);
                         }
                         if let Some(item) = recent {
+                            if this.surface == Surface::Reading {
+                                this.focus_active(window);
+                            }
                             let store = Arc::clone(&this.store);
                             this.runtime.spawn_blocking(move || {
                                 store.record_recent_item(account, item, now_ms())
@@ -1788,6 +2012,9 @@ impl ReaderWorkspace {
                             && this.pending_tabs.get(&tab) == Some(&request)
                         {
                             this.pending_tabs.remove(&tab);
+                        }
+                        if recent.is_some() && this.inbox_detail.is_some() {
+                            this.show_pull_requests(window, cx);
                         }
                         this.status =
                             Some("Workspace changes could not be saved. Your tabs are still open.")
@@ -1813,8 +2040,9 @@ impl ReaderWorkspace {
         }
         let current = self.active_tab().map(|tab| tab.item);
         self.capture_scroll(cx);
+        self.end_inbox_detail();
         let mut layout = self.layout.clone();
-        let activation = matches!(mode, OpenTab::Activation)
+        let activation = matches!(mode, OpenTab::Activation | OpenTab::Inbox)
             .then(|| layout.activation_tab(item))
             .flatten();
         let index = if let Some((pane, _)) = activation {
@@ -1843,10 +2071,17 @@ impl ReaderWorkspace {
             pane.active = Some(existing);
             &mut pane.tabs[existing]
         } else {
+            let mut view = TabView::default();
+            if matches!(mode, OpenTab::Inbox) {
+                view.pr_reader = Some(threadline_storage::pr::PrTabView {
+                    section: threadline_storage::pr::PrSection::Conversation,
+                    ..Default::default()
+                });
+            }
             pane.tabs.push(Tab {
                 id: view_id(),
                 item,
-                view: TabView::default(),
+                view,
             });
             pane.active = Some(pane.tabs.len() - 1);
             pane.tabs.last_mut().expect("just added a tab")
@@ -1870,9 +2105,17 @@ impl ReaderWorkspace {
             tab.view.scroll_offset = 0;
             self.tab_views.remove(&tab.id);
         }
-        let target = tab.clone();
+        if matches!(mode, OpenTab::Inbox) {
+            let section = threadline_storage::pr::PrSection::Conversation;
+            if Self::saved_pr_section(tab) != section {
+                self.tab_views.remove(&tab.id);
+                self.pending_tabs.remove(&tab.id);
+            }
+            self.inbox_detail = Some((tab.id.clone(), section));
+        }
+        let target = self.displayed_tab(tab).into_owned();
         layout.focused_pane = index;
-        self.surface = Surface::Browse;
+        self.show_reading(window);
         if let Some(previous) = current.filter(|previous| *previous != item) {
             push_history(&mut self.back, previous);
             self.forward.clear();
@@ -1918,7 +2161,7 @@ impl ReaderWorkspace {
             pane.tabs.len() - 1
         });
         pane.active = Some(index);
-        self.surface = Surface::Browse;
+        self.show_reading(window);
         self.save_layout(layout, window, cx);
     }
 
@@ -1932,13 +2175,21 @@ impl ReaderWorkspace {
             window,
             cx,
             move |store| {
-                store.reopen_last_tab(account, None)?;
-                store.workspace(account)
+                let reopened = store.reopen_last_tab(account, None)?.is_some();
+                Ok((
+                    store.workspace(account)?,
+                    reopened,
+                    store.has_closed_tabs(account)?,
+                ))
             },
             |this, result, window, cx| {
                 this.layout_busy = false;
-                if let Ok(Some(layout)) = result {
+                if let Ok((Some(layout), reopened, has_closed_tabs)) = result {
+                    this.has_closed_tabs = has_closed_tabs;
                     this.layout = layout;
+                    if reopened {
+                        this.show_reading(window);
+                    }
                     this.load_visible(window, cx);
                     this.restore_active_draft(window, cx);
                 }

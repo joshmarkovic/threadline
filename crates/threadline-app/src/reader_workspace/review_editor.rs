@@ -469,6 +469,9 @@ impl ReaderWorkspace {
                     if this.layout.panes.iter().flat_map(|pane|&pane.tabs).any(|current|current.id==tab.id&&current.item==item) {
                         let ReviewOpen{saved,submitted,proof,extra}=open;
                         this.install_review_editor(&tab,saved,submitted,proof,window,cx);
+                        if restore && let Some(editor) = this.review_editors.get_mut(&item) {
+                            editor.collapsed = true;
+                        }
                         if let Some(anchor)=extra {
                             this.add_review_inline(item,view_id(),anchor,window,cx);
                         } else if !restore {

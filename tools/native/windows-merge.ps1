@@ -1,4 +1,5 @@
 function Queue-FixtureDirectMerge([IntPtr]$Window, [string]$ExpectedHead, [int]$Pending = 1) {
+    Open-FixturePrActions $Window 'pr-0-merge-open'
     Click-AccountControl $Window 'pr-0-merge-open'
     Click-AccountControl $Window 'pr-0-merge-refresh'
     $null = Wait-PrReader 'the matching unmerged pull request with native squash controls' {

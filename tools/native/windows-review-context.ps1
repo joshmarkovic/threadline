@@ -90,7 +90,6 @@ function Invoke-ReviewContextProof([IntPtr]$Window, [string]$Profile) {
     $null = Wait-PrReader 'the split comparison for the original fixture head' {
         param($pr) $pr.head -ceq $head -and $pr.diff_mode -ceq 'Split'
     }
-    Click-AccountControl $Window 'reader-maximize-pane'
     Select-FixtureRightReviewLine $Window $head
     Click-AccountControl $Window 'pr-0-review-add-inline'
     $draftReady = Wait-PrReader 'one draft anchored to the chosen native source line' {
@@ -156,7 +155,6 @@ function Invoke-ReviewContextProof([IntPtr]$Window, [string]$Profile) {
         original_head = $head; draft_retained = $true
     })
 
-    Click-AccountControl $Window 'reader-maximize-pane'
     $second = Open-FixturePr $Window 0 43 'Second fixture pull request' $otherHead 'src/second.rs'
     if ($second.cached_reader.active_item -eq $firstItem -or $second.cached_reader.tab_counts[0] -ne 2 -or
         $null -ne $second.cached_reader.pull_request.review_draft) {
@@ -217,12 +215,11 @@ function Invoke-ReviewContextProof([IntPtr]$Window, [string]$Profile) {
     $script:report.detail = 'The Windows review retained its exact source and draft through Commits, linked-issue and layout changes and a separate offline restart. The original comparison retained the verified commit.'
 }
 
-function Enter-FixtureAnchoredReview([IntPtr]$Window, [string]$Head, [string]$FixturePath, [switch]$AlreadyMaximized) {
+function Enter-FixtureAnchoredReview([IntPtr]$Window, [string]$Head, [string]$FixturePath) {
     Click-AccountControl $Window 'pr-0-diff-split'
     $null = Wait-PrReader 'the exact fixture split diff' {
         param($pr) $pr.head -ceq $Head -and $pr.selected_file -ceq $FixturePath -and $pr.diff_mode -ceq 'Split'
     }
-    if (!$AlreadyMaximized) { Click-AccountControl $Window 'reader-maximize-pane' }
     Select-FixtureRightReviewLine $Window $Head $FixturePath
     Click-AccountControl $Window 'pr-0-review-add-inline'
     $receipt = Wait-PrReader 'the anchored review opened in the chosen pane' {
@@ -262,6 +259,7 @@ function Invoke-ReviewDraftProof([IntPtr]$Window, [string]$Profile) {
     $ready = Restart-Reader $Profile
     $reopened = Wait-ExactFixtureReview $draft $headA
     if (!$reopened.cached_reader.offline) { throw 'The isolated review restarted with network reads enabled.' }
+    Click-AccountControl $ready 'pr-0-review-toggle-editor' -ExpectedName 'Resume review draft'
     Click-AccountControl $ready 'pr-0-review-submit'
     $null = Wait-PrReader 'the exact review draft is queued while offline' {
         param($pr, $reader) $reader.offline -and $reader.outbox -eq 1 -and $pr.review_draft.queued
@@ -282,7 +280,6 @@ function Invoke-ReviewDraftProof([IntPtr]$Window, [string]$Profile) {
     $null = Wait-PrReader 'return to the original item from the confirmed review' {
         param($pr) $pr.head -ceq $headA
     }
-    Click-AccountControl $ready 'reader-maximize-pane'
     Click-AccountControl $ready 'reader-repository-1'
     $second = Open-FixturePr $ready 0 43 'Second fixture pull request' $headB 'src/second.rs'
     $draftB = Enter-FixtureAnchoredReview $ready $headB 'src/second.rs'
@@ -419,7 +416,6 @@ function Invoke-ReviewDecisionsProof([IntPtr]$Window, [string]$Profile, [switch]
         })
         if ($fixture.index -eq 0 -and !$Predecessor) {
             Click-AccountControl $Window 'reader-outbox-open'
-            Click-AccountControl $Window 'reader-maximize-pane'
             Click-AccountControl $Window 'reader-repository-1'
         }
     }
@@ -501,7 +497,6 @@ function Invoke-ThreadQueueProof([IntPtr]$Window, [string]$Profile) {
     Click-AccountControl $Window 'reader-fetch-repository'
     $first = Open-FixturePr $Window 0 42 'First fixture pull request' $head 'src/first.rs'
     $item = $first.cached_reader.active_item
-    Click-AccountControl $Window 'reader-maximize-pane'
     Click-AccountControl $Window 'pr-0-conversation'
     Click-AccountControl $Window 'pr-0-threads-fetch'
     Show-FixtureThreadControl $Window $item 'pr-0-thread-0-reply' 'Reply' -1

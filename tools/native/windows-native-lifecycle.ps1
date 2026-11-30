@@ -80,7 +80,9 @@ function Start-LifecycleWindow([string]$Profile, [string]$Observation) {
     $script:reportFile = Join-Path $script:ReportDir $Observation
     $script:app = Start-Threadline $Profile $script:reportFile
     $script:report.restarted_pid = $script:app.Id
-    return Get-ReadyWindow
+    $window = Get-ReadyWindow
+    if ($ReaderProof -ceq 'NativeLifecycle') { Click-AccountControl $window 'reader-resume' }
+    return $window
 }
 
 function Wait-LifecycleMarker([string]$Name) {
@@ -141,7 +143,9 @@ function Invoke-LifecycleCachedSurfaces([IntPtr]$Window) {
     $drafts = $script:lifecycleSeed.drafts
     Wait-LifecycleReview $content.pr
     Set-LifecycleFocusedPane $Window 1 $true
-    Click-AccountControl $Window 'pr-1-review-toggle-editor'
+    if (Find-OwnedFixtureControl $Window 'pr-1-review-toggle-editor' 'Collapse review editor') {
+        Click-AccountControl $Window 'pr-1-review-toggle-editor' -ExpectedName 'Collapse review editor'
+    }
     $null = Wait-AccountControl 'pr-1-diff'
     Click-AccountControl $Window 'pr-1-checks'
     $null = Wait-PrReader 'the same pull request with explicit unchecked coverage' {
@@ -171,6 +175,7 @@ function Invoke-LifecycleCachedSurfaces([IntPtr]$Window) {
     $null = Wait-AccountControl 'reader-draft-input-0'
     Set-LifecycleFocusedPane $Window 0 $false
 
+    Click-AccountControl $Window 'reader-browse'
     Wait-For 'the owned local search field accepts the exact fixture query' {
         Set-OwnedFixtureEditValue $Window 'reader-search' 'Search downloaded content' 'Investigate relay behavior 1'
     }
@@ -203,7 +208,7 @@ function Invoke-LifecycleCachedSurfaces([IntPtr]$Window) {
         param($reader) $reader.offline -and $reader.outbox_visible -and $reader.outbox -eq 4
     }
     $null = Wait-AccountControl 'reader-outbox-action-0'
-    Click-AccountControl $Window 'reader-browse'
+    Click-AccountControl $Window 'reader-resume'
     Click-AccountControl $Window 'reader-tab-0-0'
     Click-AccountControl $Window 'reader-tab-1-0'
     $null = Wait-LifecycleWorkspace $true $false

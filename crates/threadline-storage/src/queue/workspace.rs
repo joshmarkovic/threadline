@@ -280,6 +280,16 @@ impl Store {
         Ok(self.reader_layout(account)?.map(|(workspace, _)| workspace))
     }
 
+    pub fn has_closed_tabs(&self, account: AccountId) -> Result<bool> {
+        self.read(|db| {
+            Ok(db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM reader_closed_tabs WHERE account_id=?)",
+                [account],
+                |row| row.get(0),
+            )?)
+        })
+    }
+
     pub fn save_reader_layout(
         &self,
         account: AccountId,

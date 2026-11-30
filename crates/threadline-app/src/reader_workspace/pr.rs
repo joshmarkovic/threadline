@@ -39,10 +39,10 @@ pub(super) struct FilePage {
     pub next: Option<String>,
     pub state: ResourceState,
     pub api_capped: bool,
-    pub selected: Option<SelectedFile>,
+    pub selected: Option<Arc<SelectedFile>>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Eq, PartialEq)]
 pub(super) struct FileSummary {
     pub path: String,
     pub previous_path: Option<String>,
@@ -74,7 +74,12 @@ pub(super) struct PullRequestView {
 }
 
 impl PullRequestData {
-    pub fn read(store: &Store, account: AccountId, tab: &Tab) -> Outcome<Option<Self>> {
+    pub fn read(
+        store: &Store,
+        account: AccountId,
+        tab: &Tab,
+        previous_file: Option<(PrRevision, Arc<SelectedFile>)>,
+    ) -> Outcome<Option<Self>> {
         let Some((revision, header)) = store.current_pr_revision(account, tab.item)? else {
             return Ok(None);
         };
@@ -141,8 +146,19 @@ impl PullRequestData {
                 threads.rows.insert(0, (key.to_owned(), target));
             }
         }
+        let previous_file = previous_file
+            .filter(|(prior, _)| *prior == revision)
+            .map(|(_, file)| file);
         let files = (view.section == PrSection::Files)
-            .then(|| FilePage::read(store, &revision, view.selected_path.as_deref(), None))
+            .then(|| {
+                FilePage::read(
+                    store,
+                    &revision,
+                    view.selected_path.as_deref(),
+                    None,
+                    previous_file,
+                )
+            })
             .transpose()?;
         let download = store.pr_download(&revision)?;
         let previous_download = store.previous_pr_download(&revision)?;
@@ -172,21 +188,34 @@ impl FilePage {
         revision: &PrRevision,
         selected: Option<&str>,
         after: Option<&str>,
+        previous: Option<Arc<SelectedFile>>,
     ) -> Outcome<Self> {
-        let page = store.pr_page(revision, PrFamily::Files, after, 20)?;
+        let page = store.pr_file_summaries(revision, after, 20)?;
         let viewed = store.pr_viewed_files(revision)?;
-        let mut rows = Vec::with_capacity(page.rows.len());
-        for (_, record) in page.rows {
-            if let Some((summary, _)) = file_parts(record, &viewed) {
-                rows.push(summary);
-            }
-        }
+        let rows: Vec<_> = page
+            .rows
+            .into_iter()
+            .map(|(path, file)| FileSummary {
+                viewed: viewed.binary_search(&path).is_ok(),
+                path,
+                previous_path: file.previous_path,
+                status: file.status,
+                additions: file.additions,
+                deletions: file.deletions,
+            })
+            .collect();
         let selected = match selected.or_else(|| rows.first().map(|file| file.path.as_str())) {
             Some(path) => store.pr_file_with_source_lines(revision, path)?,
             None => None,
         };
         let selected = selected.and_then(|(record, source)| {
             let (summary, evidence) = file_parts(record, &viewed)?;
+            if let Some(previous) = previous
+                && previous.summary == summary
+                && *previous.evidence == evidence
+            {
+                return Some(previous);
+            }
             let (patch, problem) = parse_patch(&summary, &evidence);
             let changes = patch.as_ref().map_or_else(Vec::new, |patch| {
                 change_positions(patch, &source, revision.merge_base.is_some())
@@ -204,14 +233,14 @@ impl FilePage {
             source_lines
                 .iter_mut()
                 .for_each(|lines| lines.sort_unstable());
-            Some(SelectedFile {
+            Some(Arc::new(SelectedFile {
                 summary,
                 patch,
                 problem,
                 changes,
                 source_lines,
                 evidence: Arc::new(evidence),
-            })
+            }))
         });
         Ok(Self {
             rows,
@@ -769,7 +798,7 @@ impl ReaderWorkspace {
             &tab,
             |view| {
                 view.context_mode = mode;
-                view.context_collapsed = false;
+                view.context_open = true;
                 view.narrow_surface = NarrowSurface::Context;
             },
             window,
@@ -818,7 +847,7 @@ impl ReaderWorkspace {
                     tab.view.context = Some(context);
                     let view = tab.view.pr_reader.get_or_insert_with(PrTabView::default);
                     view.context_mode = PrContextMode::Issue;
-                    view.context_collapsed = false;
+                    view.context_open = true;
                     view.narrow_surface = NarrowSurface::Context;
                     let updated = this.layout.clone();
                     this.save_layout(updated, window, cx);

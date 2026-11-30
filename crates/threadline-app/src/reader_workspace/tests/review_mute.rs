@@ -82,7 +82,7 @@ fn ui_007_preview_review_author_mute_and_keep_the_downloaded_review(cx: &mut Tes
     until(cx, |cx| {
         cx.read(|cx| {
             let current = reader.read(cx);
-            current.surface == Surface::Browse
+            current.surface == Surface::Reading
                 && current
                     .tab_views
                     .get("review-account-mute")
@@ -148,7 +148,7 @@ fn ui_007_preview_review_author_mute_and_keep_the_downloaded_review(cx: &mut Tes
     until(cx, |cx| {
         cx.read(|cx| {
             let current = reader.read(cx);
-            current.surface == Surface::Browse
+            current.surface == Surface::Reading
                 && current
                     .tab_views
                     .get("review-account-mute")
