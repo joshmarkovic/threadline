@@ -4,27 +4,23 @@ Threadline is a native desktop client for GitHub issues and pull requests. It ke
 
 ## Install the Windows preview
 
-On Windows 11 x64, download and run the installer. Setup closes and opens Threadline. Downloads and automatic updates work without a GitHub account or personal access token (PAT). [Download Threadline for Windows (build 25)](https://github.com/joshmarkovic/threadline/releases/download/v0.1.0-local.25/Threadline-Setup-25.exe)
+On Windows 11 x64, sign in to GitHub with an account that can access `joshmarkovic/threadline`, then download the installer. [Download Threadline for Windows (build 27)](https://github.com/joshmarkovic/threadline/releases/download/v0.1.0-local.27/Threadline-Setup-27.exe)
 
-To download and open the same installer from PowerShell, paste this block.
+If you are signed in to GitHub CLI, you can also download the installer to the current folder from PowerShell.
 
 ```powershell
-& {
-    $setup = Join-Path $env:TEMP 'Threadline-Setup-25.exe'
-    Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/joshmarkovic/threadline/releases/download/v0.1.0-local.25/Threadline-Setup-25.exe' -OutFile $setup -ErrorAction Stop
-    Start-Process -FilePath $setup
-}
+gh release download v0.1.0-local.27 --repo joshmarkovic/threadline --pattern Threadline-Setup-27.exe
 ```
 
-**Upgrading an older installation?** If you have build 20 or earlier, or build 21 still asks you to set up release access, close Threadline and run the build 25 installer once. Setup preserves your workspace and settings.
+Close Threadline if it is open, then run `Threadline-Setup-27.exe`. Setup preserves your workspace and settings on upgrade. Open **Threadline Installer Test** from Start and check the installed version under **Settings → Updates**.
 
-After setup, open **Threadline Installer Test** from Start. Threadline looks for a newer preview when it starts and every four hours while it stays open. It verifies the manifest signature and checks the installer against it. Threadline then saves your workspace, installs the update quietly, and reopens. If you are working when the download finishes, Threadline waits until you step away. To install sooner, choose **Restart to update**. **Settings → Updates** shows the installed version and lets you check on demand. **Work offline** and **Pause background refresh** also pause update checks.
+The desktop updater checks GitHub anonymously. While releases are private, download each approved installer through your signed-in browser or GitHub CLI, then close Threadline and run it.
 
-For unattended deployment, download the installer and run `Start-Process .\Threadline-Setup-25.exe -ArgumentList '/S' -Wait` from its folder in PowerShell. A standalone silent install exits when setup finishes. Open the app from Start when you're ready.
+For unattended deployment, run `Start-Process .\Threadline-Setup-27.exe -ArgumentList '/S' -Wait` from the download folder in PowerShell.
 
 ## Install from source
 
-You need Git and Rust 1.98 or later. Make sure Cargo’s bin directory is on your `PATH`. Anyone can clone the public repository over HTTPS.
+You need Git, Rust 1.98 or later, and GitHub access to this private repository. Make sure Cargo’s bin directory is on your `PATH`.
 
 On Windows, use the x64 MSVC toolchain, Visual Studio 2022 Build Tools with the Desktop development with C++ workload, a Windows SDK that includes `fxc.exe`, and CMake. See the [GPUI Kit installation guide](https://gpui-kit.com/docs/installation/) for the development prerequisites on other hosts.
 
@@ -51,7 +47,7 @@ Browser sign-in requires the official GitHub CLI on the device running Threadlin
 
 On **Home**, choose **Refresh all** to update the repository list and refresh monitored repositories. Open **Settings → Synchronization** to review sync status or change how Threadline refreshes in the background.
 
-On **Home**, choose **Pull requests** to see open PRs from your monitored repositories grouped by review status and draft state. Select a title to read the PR, then choose **← Pull requests** to return to the list. While reading, open **Layout** to split a pane, move a tab, or reopen a closed tab.
+On **Home**, choose **Pull requests** to see open PRs from your monitored repositories grouped by review status and draft state. Click a title or use the arrow keys and Enter to read a PR. Choose **← Pull requests** to return to the list. While reading, open **Layout** to split a pane, move a tab, or reopen a closed tab.
 
 ### Connect organization repositories
 
@@ -65,7 +61,7 @@ To use a token for specific repositories, choose **Use a personal access token**
 
 Windows stores the workspace in `%LOCALAPPDATA%\Threadline\Data\threadline.sqlite3` and the display preference in `%LOCALAPPDATA%\Threadline\Config\display-timezone`. Threadline stores timestamps in UTC. Change how they appear under **Settings → Display time zone**. Choose a preset or enter an IANA name such as `America/New_York` and save it. Use `system` to follow the device. Calendar-day filters use your selected zone. Existing saved filters retain their UTC cutoffs. You can also set the preference before opening a workspace with `threadline --display-timezone America/New_York`. [Time-zone and storage behavior](docs/architecture/synchronization.md#time-zones)
 
-The Windows preview follows GitHub prereleases and verifies updates with a public key built into the app. For a source build, rerun the source install command after updating your checkout. [Windows packaging guide](tools/windows/README.md) · [Package evidence](docs/reports/sprint-12.md)
+For a source build, rerun the source install command after updating your checkout. [Windows packaging guide](tools/windows/README.md) · [Package evidence](docs/reports/sprint-12.md)
 
 Uninstall preserves your local workspace and sign-in credentials. To preview or permanently remove the retained data, use the separate Windows cleanup command. [Remove a retained local workspace](tools/windows/README.md#remove-a-retained-local-workspace)
 
