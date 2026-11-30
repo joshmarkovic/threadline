@@ -20,11 +20,19 @@ pub(crate) use lines::file_mappings;
 pub use lines::{SourceLine, SourceLocation};
 pub(crate) use records::publish_page;
 
-pub struct PrPage {
-    pub rows: Vec<(String, PrRecord)>,
+pub struct PrPage<T = PrRecord> {
+    pub rows: Vec<(String, T)>,
     pub next: Option<String>,
     pub state: ResourceState,
     pub api_capped: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
+pub struct PrFileSummary {
+    pub previous_path: Option<String>,
+    pub status: String,
+    pub additions: Option<u64>,
+    pub deletions: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -371,34 +379,94 @@ impl Store {
         after: Option<&str>,
         limit: u16,
     ) -> Result<PrPage> {
-        if !(1..=100).contains(&limit) {
-            return Err(Error::InvalidInput("Invalid PR page size"));
-        }
-        self.read(|db|{
-            let tx=db.unchecked_transaction()?;
-            let Some(id)=family_id(&tx,rev,family)? else {
-                return Ok(PrPage{rows:vec![],next:None,state:missing_state(),api_capped:false});
-            };
+        self.read_pr_page(rev, family, limit, |tx, id, count| {
             let start=match after {
                 None=>-1,
                 Some(after)=>tx.query_row("SELECT json_extract(body,'$.ordinal') FROM cached_resource_records WHERE resource_id=? AND record_key=?",
                     params![id,after],|row|row.get(0)).optional()?.ok_or(Error::Conflict("PR page anchor changed"))?,
             };
-            let mut q=tx.prepare("SELECT record_key,body FROM cached_resource_records
+            let mut q=tx.prepare_cached("SELECT record_key,body FROM cached_resource_records
                 WHERE resource_id=? AND json_extract(body,'$.ordinal')>? ORDER BY json_extract(body,'$.ordinal'),record_key LIMIT ?")?;
             let mut rows=Vec::new();
-            let found=q.query_map(params![id,start,i64::from(limit)+1],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?;
+            let found=q.query_map(params![id,start,count],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?;
             for row in found {
                 let (key,raw)=row?;
                 let value:StoredRecord=decoded(&raw)?;
                 rows.push((key,value.record));
             }
-            let next=if rows.len()>usize::from(limit){rows.pop();rows.last().map(|r|r.0.clone())}else{None};
-            let state = state_by_id(&tx,id)?;
-            let api_capped = family == PrFamily::Files && state.coverage == Coverage::Partial
-                && tx.query_row("SELECT api_capped FROM pr_family_resources WHERE resource_id=?",
-                    [id], |row| row.get::<_,bool>(0))?;
-            Ok(PrPage{rows,next,state,api_capped})
+            Ok(rows)
+        })
+    }
+
+    /// Filename order uses the existing path index and leaves unselected patch contents in SQLite.
+    pub fn pr_file_summaries(
+        &self,
+        rev: &PrRevision,
+        after: Option<&str>,
+        limit: u16,
+    ) -> Result<PrPage<PrFileSummary>> {
+        self.read_pr_page(rev, PrFamily::Files, limit, |tx, id, count| {
+            if let Some(after) = after && !tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM cached_resource_records WHERE resource_id=? AND record_key=?)",
+                params![id,after], |r| r.get::<_,bool>(0),
+            )? {
+                return Err(Error::Conflict("PR page anchor changed"));
+            }
+            let mut q = tx.prepare_cached("SELECT record_key,json_object(
+                    'previous_path',body->'$.record.File.previous_path','status',body->'$.record.File.status',
+                    'additions',body->'$.record.File.additions','deletions',body->'$.record.File.deletions')
+                 FROM cached_resource_records WHERE resource_id=? AND record_key>? ORDER BY record_key LIMIT ?")?;
+            let mut rows = Vec::new();
+            let mut found = q.query(params![id,after.unwrap_or(""),count])?;
+            while let Some(row) = found.next()? {
+                let raw: String = row.get(1)?;
+                rows.push((row.get(0)?, decoded(&raw)?));
+            }
+            Ok(rows)
+        })
+    }
+
+    fn read_pr_page<T>(
+        &self,
+        rev: &PrRevision,
+        family: PrFamily,
+        limit: u16,
+        read_rows: impl FnOnce(&Connection, i64, i64) -> Result<Vec<(String, T)>>,
+    ) -> Result<PrPage<T>> {
+        if !(1..=100).contains(&limit) {
+            return Err(Error::InvalidInput("Invalid PR page size"));
+        }
+        self.read(|db| {
+            let tx = db.unchecked_transaction()?;
+            let Some(id) = family_id(&tx, rev, family)? else {
+                return Ok(PrPage {
+                    rows: vec![],
+                    next: None,
+                    state: missing_state(),
+                    api_capped: false,
+                });
+            };
+            let mut rows = read_rows(&tx, id, i64::from(limit) + 1)?;
+            let next = if rows.len() > usize::from(limit) {
+                rows.pop();
+                rows.last().map(|r| r.0.clone())
+            } else {
+                None
+            };
+            let state = state_by_id(&tx, id)?;
+            let api_capped = family == PrFamily::Files
+                && state.coverage == Coverage::Partial
+                && tx.query_row(
+                    "SELECT api_capped FROM pr_family_resources WHERE resource_id=?",
+                    [id],
+                    |row| row.get::<_, bool>(0),
+                )?;
+            Ok(PrPage {
+                rows,
+                next,
+                state,
+                api_capped,
+            })
         })
     }
 }

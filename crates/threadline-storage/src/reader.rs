@@ -452,20 +452,26 @@ impl Store {
             scope_check(&db, account, scope)?;
             let (coverage, last_validated_at_ms) = coverage(&db, account, scope)?;
             let query = |category: &str, pr_only: bool| -> Result<KnownCount> {
-                let sql = format!("SELECT count(*) FILTER(WHERE EXISTS(SELECT 1 FROM reader_facet_values f
-                  JOIN github_access_profiles a ON a.account_id=v.account_id AND a.owner_scope=v.owner AND f.value=a.login COLLATE NOCASE
-                  WHERE f.item_id=v.id AND f.category=?3)),
-                  count(*) FILTER(WHERE NOT EXISTS(SELECT 1 FROM reader_facets f WHERE f.item_id=v.id AND f.category=?3)
-                    OR NOT EXISTS(SELECT 1 FROM github_access_profiles a WHERE a.account_id=v.account_id AND a.owner_scope=v.owner))
-                  FROM reader_rows v WHERE {SCOPE} AND {INCLUDED} AND v.title IS NOT NULL AND (?4=0 OR v.kind='pull_request')");
-                let (count, unknown): (i64, i64) = db.query_row(
-                    &sql,
-                    params![account, scope.repo(), category, pr_only],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )?;
+                let eligible = format!("{SCOPE} AND {INCLUDED} AND v.title IS NOT NULL AND (?4=0 OR v.kind='pull_request')");
+                let args = params![account, scope.repo(), category, pr_only];
+                // Start from this login's indexed assignments rather than scanning its entire item history.
+                let count_sql = format!("SELECT count(*) FROM github_access_profiles profile
+                    CROSS JOIN reader_facet_values f ON f.category=?3 AND f.value=profile.login COLLATE NOCASE
+                    CROSS JOIN reader_rows v ON v.id=f.item_id AND profile.owner_scope=v.owner
+                    WHERE profile.account_id=?1 AND {eligible}");
+                let known: i64 = db.prepare_cached(&count_sql)?.query_row(args, |row| row.get(0))?;
+                let complete = if coverage == Coverage::Complete {
+                    let missing_sql = format!("SELECT NOT EXISTS(SELECT 1 FROM reader_rows v WHERE {eligible}
+                        AND (NOT EXISTS(SELECT 1 FROM reader_facets f WHERE f.item_id=v.id AND f.category=?3)
+                             OR NOT EXISTS(SELECT 1 FROM github_access_profiles profile
+                                 WHERE profile.account_id=v.account_id AND profile.owner_scope=v.owner)))");
+                    db.prepare_cached(&missing_sql)?.query_row(args, |row| row.get(0))?
+                } else {
+                    false
+                };
                 Ok(KnownCount {
-                    known: count as u64,
-                    complete: coverage == Coverage::Complete && unknown == 0,
+                    known: known as u64,
+                    complete,
                     last_validated_at_ms,
                 })
             };
