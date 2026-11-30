@@ -40,7 +40,14 @@ impl Store {
                     coalesce(CASE WHEN p.updated_at IS NULL OR s.updated_at=p.updated_at THEN s.draft END,
                              json_extract(p.header,'$.draft')),
                     coalesce(CASE WHEN p.updated_at IS NULL OR s.updated_at=p.updated_at THEN s.review_requested END,
-                             json_array_length(p.header,'$.requested_reviewers')>0),
+                             CASE WHEN json_type(p.header,'$.requested_reviewers')='array'
+                                  THEN json_array_length(p.header,'$.requested_reviewers')>0 END,
+                             (SELECT EXISTS(SELECT 1 FROM reader_facet_values reviewers
+                                  WHERE reviewers.item_id=facet.item_id AND reviewers.category=facet.category)
+                              FROM reader_facets facet WHERE facet.item_id=v.id AND facet.category='reviewer'
+                                  AND facet.observed_at>=coalesce(v.updated_at,facet.observed_at)
+                                  AND facet.observed_at>=coalesce(s.updated_at,facet.observed_at)
+                                  AND facet.observed_at>=coalesce(p.updated_at,facet.observed_at))),
                     coalesce(CASE WHEN p.updated_at IS NULL OR s.updated_at=p.updated_at THEN s.review_decision END,
                              json_extract(p.header,'$.review_decision'))
                  FROM github_repository_access a JOIN items open INDEXED BY items_open_pull_inbox

@@ -181,6 +181,71 @@ fn pull_inbox_upgrades_cached_prs_and_groups_only_monitored_open_items() {
 }
 
 #[test]
+fn pull_inbox_uses_current_legacy_reviewer_facets_when_review_requests_are_unknown() {
+    use threadline_storage::reader::PullInboxGroup::*;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DATABASE_FILENAME);
+    let store = Store::open(&path).unwrap();
+    let (account, _, pr) = setup(&store);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute("INSERT INTO reader_facets VALUES (?,'reviewer',19)", [pr])
+        .unwrap();
+    db.execute(
+        "INSERT INTO reader_facet_values VALUES (?,'reviewer','user')",
+        [pr],
+    )
+    .unwrap();
+    let group = || store.pull_inbox(account).unwrap()[0].group;
+    assert_eq!(group(), OtherOpen);
+    db.execute(
+        "UPDATE reader_facets SET observed_at=20 WHERE item_id=?",
+        [pr],
+    )
+    .unwrap();
+    assert_eq!(group(), NeedsReview);
+    let header = |requested_reviewers| {
+        store
+            .record_pr_revision(
+                account,
+                pr,
+                &oid('a'),
+                &oid('b'),
+                None,
+                &PrHeader {
+                    requested_reviewers,
+                    ..Default::default()
+                },
+                20,
+            )
+            .unwrap();
+    };
+    header(None);
+    assert_eq!(group(), NeedsReview);
+    header(Some(vec![]));
+    assert_eq!(group(), OtherOpen);
+    db.execute(
+        "INSERT INTO pull_inbox_state(item_id,updated_at,observed_at,draft)
+        VALUES(?,21,30,0)",
+        [pr],
+    )
+    .unwrap();
+    assert_eq!(group(), OtherOpen);
+    db.execute(
+        "UPDATE reader_facets SET observed_at=21 WHERE item_id=?",
+        [pr],
+    )
+    .unwrap();
+    assert_eq!(group(), NeedsReview);
+    db.execute(
+        "UPDATE pull_inbox_state SET review_requested=0 WHERE item_id=?",
+        [pr],
+    )
+    .unwrap();
+    assert_eq!(group(), OtherOpen);
+}
+
+#[test]
 fn pull_inbox_respects_inventory_age_and_clears_unpinned_facts() {
     use threadline_storage::reader::PullInboxGroup::*;
 
