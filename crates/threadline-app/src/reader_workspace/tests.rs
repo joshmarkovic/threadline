@@ -1301,7 +1301,7 @@ fn inbox_fills_the_reader_and_open_items_restores_the_saved_files_tab(cx: &mut T
             assert!(window.find("reader-pane-1").bounds().size.width > px(1200.));
             assert!(window.find("reader-conversation-1").visible());
             assert!(window.try_find("reader-layout-options").is_none());
-            assert!(window.try_find("reader-tabs-1").is_none());
+            assert!(window.try_find("reader-tab-1-0").is_none());
         })
         .unwrap();
         cx.simulate_keystrokes(window, "secondary-alt-w");
@@ -1320,7 +1320,7 @@ fn inbox_fills_the_reader_and_open_items_restores_the_saved_files_tab(cx: &mut T
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.find("reader-pane-0").visible() && window.find("reader-pane-1").visible());
-        assert!(window.find("reader-tabs-1").visible());
+        assert!(window.find("reader-tab-1-0").visible());
         assert!(window.try_find("reader-conversation-1").is_none());
         assert_eq!(
             reader
